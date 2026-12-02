@@ -177,14 +177,13 @@ export default function CategoryModal({ open, onClose }: { open: boolean; onClos
             </div>
           )}
 
-          <p className="text-xs leading-relaxed text-slate-400">
-            แก้ชื่อได้ในช่องโดยตรง ระบบบันทึกให้อัตโนมัติ · เลือกช่องขวาเพื่อย้ายหมวด ·
-            หมวดย่อยซ้อนหมวดย่อยไม่ได้ (ลึกได้ 2 ชั้น) ·
-            <span className="font-medium text-slate-500">
-              {' '}
-              เลือกหมวดใหญ่ที่หน้าขาย จะเห็นสินค้าในหมวดย่อยทั้งหมดด้วย
-            </span>
-          </p>
+          <ul className="space-y-0.5 text-xs leading-relaxed text-slate-400">
+            <li>· แก้ชื่อในช่องได้เลย ระบบบันทึกให้เอง · ช่องขวาคือย้ายหมวด</li>
+            <li className="font-medium text-slate-500">
+              · เลือกหมวดใหญ่ที่หน้าขาย จะเห็นสินค้าในหมวดย่อยทั้งหมดด้วย
+            </li>
+            <li>· ซ้อนได้ 2 ชั้น — หมวดย่อยมีหมวดย่อยซ้อนอีกไม่ได้</li>
+          </ul>
 
           {/* เพิ่มหมวดใหม่ */}
           <div className="border-t border-slate-100 pt-4">

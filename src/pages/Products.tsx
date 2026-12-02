@@ -158,9 +158,9 @@ export default function Products() {
         <div className="w-44">
           <Select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
             <option value="all">หมวดหมู่: ทั้งหมด</option>
-            {flatTree(cats).map(({ cat, depth }) => (
+            {flatTree(cats).map(({ cat }) => (
               <option key={cat.id} value={String(cat.id)}>
-                {depth > 0 ? `   └ ${cat.name}` : cat.name}
+                {pathLabel(cats, cat.id)}
               </option>
             ))}
           </Select>

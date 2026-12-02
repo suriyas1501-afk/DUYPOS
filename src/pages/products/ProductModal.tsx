@@ -15,7 +15,13 @@ import {
 } from '../../components/ui'
 import { resizeImage } from '../../lib/image'
 import { usePermissions } from '../../db/hooks'
-import { childrenOf, flatTree, parentChangeError, topLevel } from '../../lib/categoryTree'
+import {
+  childrenOf,
+  flatTree,
+  parentChangeError,
+  pathLabel,
+  topLevel,
+} from '../../lib/categoryTree'
 import { baht, r2 } from '../../lib/format'
 
 /* ---------- ร่างข้อมูลในฟอร์ม (เก็บตัวเลขเป็น string เพื่อให้เว้นว่างได้) ---------- */
@@ -581,38 +587,23 @@ export default function ProductModal({
                 onChange={(e) => setForm((f) => ({ ...f, categoryId: e.target.value }))}
               >
                 <option value="">— ไม่ระบุ —</option>
-                {/* หมวดย่อยเยื้องใต้หมวดใหญ่ของมัน — เลือกได้ทั้งสองชั้น
-                    (ลงหมวดใหญ่ตรงๆ ก็ได้ ไม่บังคับว่าต้องมีหมวดย่อย) */}
-                {flatTree(categories ?? []).map(({ cat, depth }) => (
+                {/* หมวดย่อยแสดงเป็นชื่อเต็ม "เครื่องดื่ม › แอลกอฮอล์"
+                    ไม่ใช้การเยื้องด้วยขีด เพราะช่องที่ปิดอยู่แสดงได้แค่ข้อความของตัวเลือก
+                    ไม่แสดงหัวข้อ — จะเหลือขีดลอยๆ ที่ไม่บอกว่าอยู่ใต้หมวดไหน
+                    และชื่อหมวดย่อยซ้ำกันได้ (เช่น "น้ำ" ใต้สองหมวด) ถ้าไม่มีชื่อหมวดใหญ่นำ
+                    จะแยกไม่ออกว่าอันไหนเป็นอันไหน */}
+                {flatTree(categories ?? []).map(({ cat }) => (
                   <option key={cat.id} value={String(cat.id)}>
-                    {depth > 0 ? `   └ ${cat.name}` : cat.name}
+                    {pathLabel(categories ?? [], cat.id)}
                   </option>
                 ))}
               </Select>
               {showNewCat && (
-                <div className="mt-2 space-y-2 rounded-xl bg-slate-50 p-2">
-                  <div className="flex gap-2">
-                    <Input
-                      autoFocus
-                      placeholder={newCatParent === '' ? 'ชื่อหมวดหมู่ใหม่' : 'ชื่อหมวดย่อยใหม่'}
-                      value={newCatName}
-                      onChange={(e) => setNewCatName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.repeat) void addNewCategory()
-                      }}
-                    />
-                    <Button
-                      variant="secondary"
-                      disabled={catBusy}
-                      onClick={() => void addNewCategory()}
-                    >
-                      {catBusy ? '…' : 'เพิ่ม'}
-                    </Button>
-                  </div>
-                  {/* สร้างหมวดย่อยได้จากตรงนี้เลย — ไม่ต้องปิดหน้าแก้ไขสินค้าออกไป
-                      ที่ "จัดการหมวดหมู่" แล้วกลับมาเริ่มกรอกใหม่ */}
+                /* สร้างหมวดย่อยได้จากตรงนี้เลย — ไม่ต้องปิดหน้าแก้ไขสินค้าออกไป
+                   ที่ "จัดการหมวดหมู่" แล้วกลับมาเริ่มกรอกใหม่
+                   เรียง "จะไปอยู่ที่ไหน" ก่อน "ชื่ออะไร" เพราะช่องชื่อเปลี่ยนคำใบ้ตามที่เลือก */
+                <div className="mt-2 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5">
                   <Select
-                    className="text-xs"
                     value={newCatParent}
                     onChange={(e) => setNewCatParent(e.target.value)}
                   >
@@ -623,6 +614,24 @@ export default function ProductModal({
                       </option>
                     ))}
                   </Select>
+                  <div className="flex gap-2">
+                    <Input
+                      autoFocus
+                      placeholder={newCatParent === '' ? 'ชื่อหมวดใหญ่ใหม่' : 'ชื่อหมวดย่อยใหม่'}
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.repeat) void addNewCategory()
+                      }}
+                    />
+                    <Button
+                      variant="secondary"
+                      disabled={catBusy || newCatName.trim() === ''}
+                      onClick={() => void addNewCategory()}
+                    >
+                      {catBusy ? '…' : 'เพิ่ม'}
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>
@@ -735,11 +744,9 @@ export default function ProductModal({
               </div>
             </div>
             <p className="mb-3 text-xs leading-relaxed text-slate-400">
-              ตั้งราคาขายเป็นชุดได้ โดยบอกว่า <b className="text-slate-500">ขาย 1 ชุดนี้ ตัดสต็อกกี่ {baseUnitLabel}</b> —
-              เช่น “แพ็ค 6 {baseUnitLabel}” ตัดสต็อก 6 หรือ “โปร 3 {baseUnitLabel} 100 บาท” ตัดสต็อก 3
-              · ติ๊ก <b className="text-slate-500">“ปุ่มหน้าขาย”</b> แล้วชุดนั้นจะมีปุ่มของตัวเองในหน้าขาย
-              กดครั้งเดียวลงตะกร้าเลย · ไม่ติ๊กก็ยังขายได้โดยกดสินค้าแล้วเลือกชุด
-              หรือยิงบาร์โค้ดของชุดถ้าใส่ไว้
+              บอกว่า <b className="text-slate-500">ขาย 1 ชุด = ตัดสต็อกกี่ {baseUnitLabel}</b> เช่น
+              “โปร 3 {baseUnitLabel} 100 บาท” ตัดสต็อก 3 · ติ๊ก{' '}
+              <b className="text-slate-500">ปุ่มหน้าขาย</b> ให้ชุดนั้นมีปุ่มของตัวเองที่หน้าขาย
             </p>
             {form.units.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 py-4 text-center text-xs text-slate-400">

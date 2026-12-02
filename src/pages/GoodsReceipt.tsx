@@ -397,8 +397,8 @@ export default function GoodsReceiptPage() {
                 <tr className="border-b border-slate-100 text-left text-xs text-slate-500">
                   <th className="px-4 py-3 font-medium">สินค้า</th>
                   <th className="w-28 px-3 py-3 font-medium">จำนวน</th>
-                  <th className="w-36 px-3 py-3 font-medium">ต้นทุน/หน่วย</th>
                   <th className="w-32 px-3 py-3 font-medium">รวมทั้งรายการ</th>
+                  <th className="w-36 px-3 py-3 font-medium">ต้นทุน/หน่วย</th>
                   <th className="w-32 px-3 py-3 text-right font-medium">เข้าสต็อก</th>
                   <th className="w-10 px-3 py-3" />
                 </tr>
@@ -424,18 +424,8 @@ export default function GoodsReceiptPage() {
                           onChange={(e) => patchRow(r.key, { qtyStr: e.target.value })}
                         />
                       </td>
-                      <td className="px-3 py-2">
-                        <Input
-                          type="number"
-                          min={0}
-                          step="any"
-                          inputMode="decimal"
-                          value={r.costStr}
-                          onChange={(e) => patchRow(r.key, { costStr: e.target.value })}
-                        />
-                      </td>
-                      {/* กรอกยอดรวมจากบิลได้เลย แล้วระบบหารเป็นต้นทุนต่อหน่วยให้
-                          (บิลซัพพลายเออร์เขียนว่า "2 ลัง 1,376" ไม่ใช่ "ลังละ 688") */}
+                      {/* เรียงตามที่คนอ่านบิล: จำนวน → ยอดรวมที่จ่ายจริง → ต้นทุนต่อชิ้นที่ระบบหารให้
+                          (บิลซัพพลายเออร์เขียนว่า "2 ลัง 1,376" ไม่ใช่ "ขวดละ 28.67") */}
                       <td className="px-3 py-2">
                         <Input
                           type="number"
@@ -445,6 +435,16 @@ export default function GoodsReceiptPage() {
                           className="font-semibold"
                           value={r.totalStr}
                           onChange={(e) => setRowTotal(r.key, e.target.value)}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          inputMode="decimal"
+                          value={r.costStr}
+                          onChange={(e) => patchRow(r.key, { costStr: e.target.value })}
                         />
                       </td>
                       <td className="px-3 py-2 text-right text-slate-600">
@@ -471,13 +471,13 @@ export default function GoodsReceiptPage() {
               </tbody>
               <tfoot>
                 <tr className="bg-slate-50">
-                  <td colSpan={3} className="px-4 py-3 text-right text-sm font-medium text-slate-600">
+                  <td colSpan={2} className="px-4 py-3 text-right text-sm font-medium text-slate-600">
                     ยอดรวมทั้งบิล ({rows.length} รายการ)
                   </td>
                   <td className="px-3 py-3 text-base font-bold text-emerald-700">
                     {baht(total)}
                   </td>
-                  <td colSpan={2} />
+                  <td colSpan={3} />
                 </tr>
               </tfoot>
             </table>
@@ -495,8 +495,8 @@ export default function GoodsReceiptPage() {
               label="อัปเดตต้นทุนสินค้าตามที่รับเข้า"
             />
             <p className="mt-1.5 text-xs text-slate-400">
-              คำนวณต้นทุนต่อหน่วยฐาน = ต้นทุนที่รับ ÷ จำนวนต่อหน่วย (เช่น รับแพ็ค 6 ราคา 30 → ต้นทุน 5
-              ต่อชิ้น)
+              เขียนทับต้นทุนของสินค้าด้วยเลขในช่อง “ต้นทุน/หน่วย” ของแถวนั้น —
+              ต้นทุนตัวนี้ถูกใช้คิดกำไรของทุกบิลที่ขายของตัวนั้นต่อจากนี้ ตรวจให้ตรงก่อนบันทึก
             </p>
           </div>
 

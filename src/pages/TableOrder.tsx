@@ -116,6 +116,9 @@ export default function TableOrder() {
    * ถ้าสองหน้าคิดกันเอง ยอดที่อ่านให้ลูกค้ากับยอดที่ฝังใน QR อาจไม่ตรงกัน
    */
   const promos = useLiveQuery(() => db.promotions.toArray(), []) ?? []
+  /* ต้องส่งหมวดหมู่เข้า computeTotals ด้วย ไม่งั้นโปรที่ผูกกับหมวดใหญ่จะไม่ถูกคิดบนมือถือ
+     แล้วยอดที่กาง QR ให้ลูกค้าจ่ายจะไม่ตรงกับบิลที่เครื่องกลางออก */
+  const categories = useLiveQuery(() => db.categories.toArray(), []) ?? []
   const totals = useMemo(
     () =>
       settings
@@ -126,9 +129,10 @@ export default function TableOrder() {
             billDiscountType: 'amount',
             billDiscountValue: 0,
             redeemPoints: 0,
+            categories,
           })
         : null,
-    [items, promos, settings],
+    [items, promos, settings, categories],
   )
 
   /* บทบาทของเครื่องนี้ — ยังไม่มีช่องทางส่งข้ามเครื่อง ดังนั้นออกบิลได้เฉพาะเมื่อ

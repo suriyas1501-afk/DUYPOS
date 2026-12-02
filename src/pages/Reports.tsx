@@ -42,6 +42,7 @@ import {
 import { downloadCsv } from '../lib/csv'
 import { PAY_LABEL } from '../lib/receipt'
 import { saleAmountByMethod, saleCogs, saleRevenue } from '../lib/checkout'
+import { parentIdOf } from '../lib/categoryTree'
 
 /* =========================================================
    ค่าคงที่ของกราฟ (พาเลตผ่านการตรวจ CVD/contrast บนพื้นขาวแล้ว)
@@ -409,8 +410,16 @@ export default function Reports() {
     if (!products || !categories) return []
     const prodCat = new Map<number, number | undefined>()
     for (const p of products) if (p.id != null) prodCat.set(p.id, p.categoryId)
+    /* รวมยอดขึ้นไปที่ "หมวดใหญ่" — ขายเบียร์ในหมวดย่อย "แอลกอฮอล์" ให้ไปโผล่ใต้ "เครื่องดื่ม"
+       กราฟวงกลมมีที่แสดงแค่ 5 ช่อง ถ้านับหมวดย่อยแยกกันหมด ร้านที่จัดหมวดละเอียด
+       จะเห็นแต่ "อื่นๆ" ก้อนเดียว · อยากดูรายหมวดย่อย ดูที่สินค้าขายดีแทน */
     const catName = new Map<number, string>()
-    for (const c of categories) if (c.id != null) catName.set(c.id, c.name)
+    for (const c of categories) {
+      if (c.id == null) continue
+      const pid = parentIdOf(categories, c)
+      const top = pid != null ? categories.find((x) => x.id === pid) : c
+      catName.set(c.id, (top ?? c).name)
+    }
 
     const sums = new Map<string, number>()
     for (const s of sales ?? []) {
@@ -870,8 +879,8 @@ export default function Reports() {
               centerLabel="ยอดขายรวม"
               note={
                 kpi.refundCount > 0
-                  ? 'ยอดสุทธิหลังหักคืนสินค้าแล้ว — หมวดที่ถูกคืนจนเหลือ 0 หรือติดลบจะไม่แสดง'
-                  : undefined
+                  ? 'รวมยอดของหมวดย่อยไว้ในหมวดใหญ่แล้ว · ยอดสุทธิหลังหักคืนสินค้า — หมวดที่ถูกคืนจนเหลือ 0 หรือติดลบจะไม่แสดง'
+                  : 'รวมยอดของหมวดย่อยไว้ในหมวดใหญ่แล้ว'
               }
             />
             <DonutCard

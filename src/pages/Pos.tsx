@@ -16,6 +16,7 @@ import { useAuth } from '../stores/authStore'
 import { computeTotals } from '../lib/totals'
 import { baht } from '../lib/format'
 import { buildTiles, bundlesLeft } from '../lib/posGrid'
+import { childrenOf, inCategory, parentIdOf, topLevel } from '../lib/categoryTree'
 import {
   Badge,
   Button,
@@ -270,7 +271,8 @@ export default function Pos() {
 
   const filtered = useMemo(() => {
     let list = products
-    if (catId !== 'all') list = list.filter((p) => p.categoryId === catId)
+    // เลือกหมวดใหญ่ = เห็นสินค้าในหมวดย่อยด้วย (ดู src/lib/categoryTree.ts)
+    if (catId !== 'all') list = list.filter((p) => inCategory(categories, p.categoryId, catId))
     const q = search.trim().toLowerCase()
     if (q)
       list = list.filter(
@@ -285,6 +287,19 @@ export default function Pos() {
   /** ปุ่มในกริด = สินค้า + ชุดที่ขอให้แสดงเป็นปุ่มแยก (โปรชุด) */
   const tiles = useMemo(() => buildTiles(filtered), [filtered])
 
+  /* ----- แถบหมวดหมู่ 2 ชั้น ----- */
+  const mainCats = useMemo(() => topLevel(categories), [categories])
+  /** หมวดใหญ่ที่กำลังอยู่ — เลือกหมวดย่อยอยู่ก็ยังนับเป็นหมวดใหญ่ของมัน */
+  const activeMainId = useMemo(() => {
+    if (catId === 'all') return undefined
+    const cur = categories.find((c) => c.id === catId)
+    return cur ? (parentIdOf(categories, cur) ?? cur.id) : undefined
+  }, [categories, catId])
+  const subCats = useMemo(
+    () => (activeMainId != null ? childrenOf(categories, activeMainId) : []),
+    [categories, activeMainId],
+  )
+
   const totals = useMemo(
     () =>
       computeTotals({
@@ -296,8 +311,19 @@ export default function Pos() {
         redeemPoints,
         memberPoints: member?.points,
         coupon,
+        categories,
       }),
-    [items, promos, settings, billDiscountType, billDiscountValue, redeemPoints, member, coupon],
+    [
+      items,
+      promos,
+      settings,
+      billDiscountType,
+      billDiscountValue,
+      redeemPoints,
+      member,
+      coupon,
+      categories,
+    ],
   )
 
   /** หยิบสินค้าจากการ์ด: ต้องเลือกหน่วย/ตัวเลือก/น้ำหนัก → เปิดโมดัล / ไม่ต้อง → ลงตะกร้าทันที */
@@ -423,17 +449,33 @@ export default function Pos() {
           </Button>
         </div>
 
-        {/* ชิปหมวดหมู่ */}
+        {/* ชิปหมวดใหญ่ */}
         <div className="flex shrink-0 gap-2 overflow-x-auto pb-0.5">
           <Chip active={catId === 'all'} onClick={() => setCatId('all')}>
             ทั้งหมด
           </Chip>
-          {categories.map((c) => (
-            <Chip key={c.id} active={catId === c.id} onClick={() => setCatId(c.id!)}>
+          {mainCats.map((c) => (
+            // หมวดใหญ่ติดไฟเมื่อเลือกตัวมันเองหรือหมวดย่อยของมัน — ไม่งั้นพอกดหมวดย่อย
+            // แถวบนจะดับหมด แล้วคนมองไม่ออกว่าตัวเองอยู่ใต้หมวดใหญ่ไหน
+            <Chip key={c.id} active={activeMainId === c.id} onClick={() => setCatId(c.id!)}>
               {c.name}
             </Chip>
           ))}
         </div>
+
+        {/* ชิปหมวดย่อย — โผล่เฉพาะตอนที่หมวดใหญ่ที่เลือกอยู่มีหมวดย่อย */}
+        {subCats.length > 0 && (
+          <div className="flex shrink-0 gap-2 overflow-x-auto pb-0.5">
+            <Chip active={catId === activeMainId} onClick={() => setCatId(activeMainId!)}>
+              ทั้งหมดใน {mainCats.find((c) => c.id === activeMainId)?.name}
+            </Chip>
+            {subCats.map((c) => (
+              <Chip key={c.id} active={catId === c.id} onClick={() => setCatId(c.id!)}>
+                {c.name}
+              </Chip>
+            ))}
+          </div>
+        )}
 
         {/* กริดสินค้า */}
         <div className="min-h-0 flex-1 overflow-y-auto">

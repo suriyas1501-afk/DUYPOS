@@ -15,6 +15,7 @@ import {
 } from '../../components/ui'
 import { resizeImage } from '../../lib/image'
 import { usePermissions } from '../../db/hooks'
+import { flatTree } from '../../lib/categoryTree'
 import { baht, r2 } from '../../lib/format'
 
 /* ---------- ร่างข้อมูลในฟอร์ม (เก็บตัวเลขเป็น string เพื่อให้เว้นว่างได้) ---------- */
@@ -557,9 +558,11 @@ export default function ProductModal({
                 onChange={(e) => setForm((f) => ({ ...f, categoryId: e.target.value }))}
               >
                 <option value="">— ไม่ระบุ —</option>
-                {(categories ?? []).map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {c.name}
+                {/* หมวดย่อยเยื้องใต้หมวดใหญ่ของมัน — เลือกได้ทั้งสองชั้น
+                    (ลงหมวดใหญ่ตรงๆ ก็ได้ ไม่บังคับว่าต้องมีหมวดย่อย) */}
+                {flatTree(categories ?? []).map(({ cat, depth }) => (
+                  <option key={cat.id} value={String(cat.id)}>
+                    {depth > 0 ? `   └ ${cat.name}` : cat.name}
                   </option>
                 ))}
               </Select>

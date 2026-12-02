@@ -1,4 +1,4 @@
-import type { Coupon, Promotion, Settings } from '../db/types'
+import type { Category, Coupon, Promotion, Settings } from '../db/types'
 import type { BillDiscountType, CartItem } from '../stores/cartStore'
 import { applyPromotions, type PromoApplied } from './promotions'
 import { couponDiscount } from './coupons'
@@ -31,6 +31,11 @@ export interface TotalsInput {
   redeemPoints: number
   memberPoints?: number // แต้มคงเหลือของสมาชิก (undefined = ไม่มีสมาชิก)
   coupon?: Coupon // คูปองที่ใช้กับบิลนี้ (ถ้ามี)
+  /**
+   * รายการหมวดหมู่ — ส่งมาเพื่อให้โปรที่ผูกกับหมวดใหญ่ครอบถึงหมวดย่อยด้วย
+   * ไม่ส่ง = เทียบหมวดตรงตัวแบบเดิม
+   */
+  categories?: Category[]
 }
 
 export function computeTotals(input: TotalsInput): Totals {
@@ -52,6 +57,8 @@ export function computeTotals(input: TotalsInput): Totals {
       unitFactor: it.unitFactor,
     })),
     promos,
+    undefined,
+    input.categories ?? [],
   )
   const promoLineDiscount = r2(promo.lineDiscounts.reduce((s, d) => s + d, 0))
 

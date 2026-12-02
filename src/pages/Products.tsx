@@ -16,6 +16,7 @@ import {
   Toggle,
   toast,
 } from '../components/ui'
+import { flatTree, inCategory, pathLabel } from '../lib/categoryTree'
 import { baht, dayKey } from '../lib/format'
 import { downloadCsv } from '../lib/csv'
 import ProductModal from './products/ProductModal'
@@ -53,11 +54,13 @@ export default function Products() {
   const [catModalOpen, setCatModalOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
 
+  const cats = useMemo(() => categories ?? [], [categories])
+  /** ชื่อเต็มพร้อมหมวดใหญ่ เช่น "เครื่องดื่ม › น้ำ" — ชื่อหมวดย่อยลอยๆ บอกไม่ได้ว่าอยู่ใต้อะไร */
   const catNames = useMemo(() => {
     const m = new Map<number, string>()
-    for (const c of categories ?? []) if (c.id != null) m.set(c.id, c.name)
+    for (const c of cats) if (c.id != null) m.set(c.id, pathLabel(cats, c.id))
     return m
-  }, [categories])
+  }, [cats])
 
   const filtered = useMemo(() => {
     if (!products) return []
@@ -66,13 +69,14 @@ export default function Products() {
       .filter((p) => {
         if (q && !p.name.toLowerCase().includes(q) && !(p.barcode ?? '').toLowerCase().includes(q))
           return false
-        if (catFilter !== 'all' && p.categoryId !== Number(catFilter)) return false
+        // เลือกหมวดใหญ่ = เห็นสินค้าในหมวดย่อยด้วย
+        if (catFilter !== 'all' && !inCategory(cats, p.categoryId, Number(catFilter))) return false
         if (statusFilter === 'active' && !p.active) return false
         if (statusFilter === 'inactive' && p.active) return false
         return true
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'th'))
-  }, [products, search, catFilter, statusFilter])
+  }, [products, cats, search, catFilter, statusFilter])
 
   /* ----- CSV ----- */
   const downloadTemplate = () => {
@@ -154,9 +158,9 @@ export default function Products() {
         <div className="w-44">
           <Select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
             <option value="all">หมวดหมู่: ทั้งหมด</option>
-            {(categories ?? []).map((c) => (
-              <option key={c.id} value={String(c.id)}>
-                {c.name}
+            {flatTree(cats).map(({ cat, depth }) => (
+              <option key={cat.id} value={String(cat.id)}>
+                {depth > 0 ? `   └ ${cat.name}` : cat.name}
               </option>
             ))}
           </Select>

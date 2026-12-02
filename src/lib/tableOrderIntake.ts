@@ -149,6 +149,9 @@ export async function receiveTicket(
   settings: Settings,
   promos: Promotion[],
 ): Promise<IntakeResult> {
+  // อ่านหมวดหมู่มาด้วย เพื่อให้โปรที่ผูกกับหมวดใหญ่คิดเหมือนหน้าเคาน์เตอร์เป๊ะ
+  // (ยอดของใบสั่งโต๊ะกับยอดที่เคาน์เตอร์ออกบิลต้องตรงกันเสมอ)
+  const categories = await db.categories.toArray()
   const totals = computeTotals({
     items: ticket.items,
     promos,
@@ -156,6 +159,7 @@ export async function receiveTicket(
     billDiscountType: 'amount',
     billDiscountValue: 0,
     redeemPoints: 0,
+    categories,
   })
 
   return db.transaction(

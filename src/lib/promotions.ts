@@ -1,4 +1,5 @@
-import type { Promotion } from '../db/types'
+import type { Category, Promotion } from '../db/types'
+import { categoryIdsIn } from './categoryTree'
 import { r2 } from './format'
 
 /** ข้อมูลบรรทัดสินค้าที่เอนจินโปรโมชันต้องใช้ */
@@ -34,6 +35,11 @@ export function applyPromotions(
   lines: PromoLine[],
   promos: Promotion[],
   now: number = Date.now(),
+  /**
+   * รายการหมวดหมู่ — ใช้ให้โปรที่ผูกกับ "หมวดใหญ่" ครอบถึงสินค้าในหมวดย่อยด้วย
+   * ไม่ส่งมา = เทียบ categoryId ตรงตัวแบบเดิม (ร้านที่ยังไม่มีหมวดย่อยได้ผลเหมือนเดิมเป๊ะ)
+   */
+  categories: Category[] = [],
 ): PromoResult {
   const active = promos.filter(
     (p) =>
@@ -59,7 +65,14 @@ export function applyPromotions(
   const matches = (p: Promotion, ln: PromoLine) => {
     if (ln.productId === 0) return false // รายการกำหนดเองไม่ร่วมโปร
     if (p.scope === 'products') return (p.productIds ?? []).includes(ln.productId)
-    if (p.scope === 'category') return p.categoryId != null && ln.categoryId === p.categoryId
+    // โปรของ "เครื่องดื่ม" ต้องกินถึงเบียร์ที่อยู่ในหมวดย่อย "แอลกอฮอล์" ด้วย
+    // ไม่งั้นพอร้านจัดหมวดย่อย โปรที่เคยใช้ได้จะเงียบไปเฉยๆ โดยไม่มีอะไรเตือน
+    if (p.scope === 'category')
+      return (
+        p.categoryId != null &&
+        ln.categoryId != null &&
+        categoryIdsIn(categories, p.categoryId).has(ln.categoryId)
+      )
     return false
   }
 

@@ -4,6 +4,13 @@ export interface Category {
   id?: number
   name: string
   sortOrder: number
+  /**
+   * หมวดใหญ่ที่หมวดนี้สังกัดอยู่ — ไม่มีค่า = ตัวมันเองเป็นหมวดใหญ่
+   *
+   * ลึกได้ 2 ชั้นเท่านั้น (เครื่องดื่ม → แอลกอฮอล์) หมวดย่อยเป็นพ่อของใครไม่ได้
+   * กฎทั้งหมดอยู่ใน src/lib/categoryTree.ts — อย่าไล่ parentId เองในคอมโพเนนต์
+   */
+  parentId?: number
 }
 
 export interface OptionChoice {

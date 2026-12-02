@@ -4,6 +4,7 @@ import { db } from '../../db/db'
 import type { Category, Product } from '../../db/types'
 import type { AddProductOpts, CartItem } from '../../stores/cartStore'
 import { baht } from '../../lib/format'
+import { childrenOf, inCategory, parentIdOf, topLevel } from '../../lib/categoryTree'
 import { Button, Icon, Input, Modal } from '../../components/ui'
 import OptionModal from '../pos/OptionModal'
 import OrderLines from './OrderLines'
@@ -56,11 +57,24 @@ export default function ItemPicker({
     const active = (allProducts ?? []).filter((p) => p.active)
     const needle = q.trim().toLowerCase()
     return active.filter((p) => {
-      if (catId !== 'all' && p.categoryId !== catId) return false
+      // เลือกหมวดใหญ่ = เห็นสินค้าในหมวดย่อยด้วย
+      if (!inCategory(categories, p.categoryId, catId)) return false
       if (!needle) return true
       return p.name.toLowerCase().includes(needle) || (p.barcode ?? '').includes(needle)
     })
-  }, [allProducts, q, catId])
+  }, [allProducts, categories, q, catId])
+
+  /* ----- แถบหมวดหมู่ 2 ชั้น ----- */
+  const mainCats = useMemo(() => topLevel(categories), [categories])
+  const activeMainId = useMemo(() => {
+    if (catId === 'all') return undefined
+    const cur = categories.find((c) => c.id === catId)
+    return cur ? (parentIdOf(categories, cur) ?? cur.id) : undefined
+  }, [categories, catId])
+  const subCats = useMemo(
+    () => (activeMainId != null ? childrenOf(categories, activeMainId) : []),
+    [categories, activeMainId],
+  )
 
   /** ยอดรวมแบบวิ่ง — ไว้ให้พนักงานบอกลูกค้าได้ทันที (ยอดจริงคิดที่ขั้นที่ 3) */
   const runningTotal = useMemo(
@@ -97,10 +111,12 @@ export default function ItemPicker({
           onChange={(e) => setQ(e.target.value)}
         />
 
-        {categories.length > 0 && (
+        {mainCats.length > 0 && (
           <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5">
-            {[{ id: 'all' as const, name: 'ทั้งหมด' }, ...categories].map((c) => {
-              const active = catId === (c.id === 'all' ? 'all' : c.id)
+            {[{ id: 'all' as const, name: 'ทั้งหมด' }, ...mainCats].map((c) => {
+              // หมวดใหญ่ติดไฟเมื่อเลือกหมวดย่อยของมันด้วย ไม่งั้นแถวบนจะดับหมด
+              const active =
+                c.id === 'all' ? catId === 'all' : activeMainId === c.id
               return (
                 <button
                   key={String(c.id)}
@@ -116,6 +132,26 @@ export default function ItemPicker({
                 </button>
               )
             })}
+          </div>
+        )}
+
+        {/* หมวดย่อยของหมวดใหญ่ที่เลือกอยู่ */}
+        {subCats.length > 0 && (
+          <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5">
+            {[{ id: activeMainId!, name: 'ทั้งหมด' }, ...subCats].map((c) => (
+              <button
+                key={String(c.id)}
+                type="button"
+                onClick={() => setCatId(c.id!)}
+                className={`shrink-0 cursor-pointer rounded-full px-3 py-1 text-xs transition-colors ${
+                  catId === c.id
+                    ? 'bg-emerald-600 font-medium text-white'
+                    : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {c.name}
+              </button>
+            ))}
           </div>
         )}
       </div>

@@ -4,6 +4,7 @@ import { usePermissions } from '../../db/hooks'
 import type { Product, StockMove } from '../../db/types'
 import { Badge, Button, Icon, Modal, Spinner, toast } from '../../components/ui'
 import { parseCsv } from '../../lib/csv'
+import { parseCategoryPath } from '../../lib/categoryTree'
 import { baht, r2 } from '../../lib/format'
 import { parseNumLoose, qty3 } from './shared'
 
@@ -25,7 +26,8 @@ export const PRODUCT_CSV_HEADER = [
 
 /** ตัวอย่างข้อมูลในเทมเพลต (ช่วยให้ผู้ใช้เห็นรูปแบบที่ถูกต้อง) */
 export const PRODUCT_CSV_SAMPLE: (string | number)[][] = [
-  ['น้ำเปล่า 600 มล.', '8850100100100', 'เครื่องดื่ม', 7, 5, 'ขวด', 'ใช่', 48, 12],
+  ['น้ำเปล่า 600 มล.', '8850100100100', 'เครื่องดื่ม › น้ำ', 7, 5, 'ขวด', 'ใช่', 48, 12],
+  ['เบียร์กระป๋อง', '', 'เครื่องดื่ม › แอลกอฮอล์', 65, 48, 'กระป๋อง', 'ใช่', 24, 6],
   ['กล้วยหอม', '', 'ผลไม้', 25, 18, 'กก.', 'ใช่', 10, 2],
   ['ลาเต้เย็น', '', 'กาแฟ', 55, 20, 'แก้ว', 'ไม่', '', ''],
 ]
@@ -287,9 +289,20 @@ function analyze(table: string[][], products: Product[], categoryNames: string[]
     if (barcodeKey) seen.add(barcodeKey)
     seen.add(nameKey)
 
-    if (categoryName && !knownCats.has(normKey(categoryName))) {
-      knownCats.add(normKey(categoryName))
-      newCategories.push(categoryName)
+    // ชื่อหมวดรับได้ทั้ง "เครื่องดื่ม" และ "เครื่องดื่ม › แอลกอฮอล์"
+    // (รูปแบบหลังคือสิ่งที่ปุ่มส่งออก CSV พ่นออกไป — ส่งออกแล้วนำเข้ากลับต้องได้ครบ)
+    const path = categoryName ? parseCategoryPath(categoryName) : null
+    if (path) {
+      if (path.parent && !knownCats.has(normKey(path.parent))) {
+        knownCats.add(normKey(path.parent))
+        newCategories.push(path.parent)
+      }
+      // หมวดย่อยชื่อซ้ำกับหมวดใหญ่ได้ (เช่น "น้ำ" ใต้สองหมวด) จึงต้องนับแยกตามเส้นทาง
+      const key = path.parent ? `${normKey(path.parent)}>${normKey(path.name)}` : normKey(path.name)
+      if (!knownCats.has(key)) {
+        knownCats.add(key)
+        newCategories.push(path.parent ? `${path.parent} › ${path.name}` : path.name)
+      }
     }
 
     rows.push({
@@ -430,18 +443,64 @@ export default function ImportCsvModal({
         async () => {
           const now = Date.now()
 
-          // 1) สร้างหมวดหมู่ที่ยังไม่มี
+          // 1) สร้างหมวดหมู่ที่ยังไม่มี (หมวดใหญ่ก่อน แล้วหมวดย่อยใต้มัน)
           const cats = await db.categories.toArray()
-          const catMap = new Map<string, number>()
-          for (const c of cats) if (c.id != null) catMap.set(normKey(c.name), c.id)
           let maxOrder = cats.reduce((m, c) => Math.max(m, c.sortOrder), 0)
           let newCats = 0
-          for (const r of plan) {
-            const cname = r.categoryName.trim()
-            if (!cname || catMap.has(normKey(cname))) continue
-            const id = await db.categories.add({ name: cname, sortOrder: ++maxOrder })
-            catMap.set(normKey(cname), id)
+
+          /** หาหรือสร้างหมวดใหญ่ตามชื่อ */
+          const topByName = new Map<string, number>()
+          for (const c of cats) {
+            if (c.id != null && c.parentId == null) topByName.set(normKey(c.name), c.id)
+          }
+          const ensureTop = async (name: string): Promise<number> => {
+            const k = normKey(name)
+            const hit = topByName.get(k)
+            if (hit != null) return hit
+            const id = await db.categories.add({ name, sortOrder: ++maxOrder })
+            topByName.set(k, id)
             newCats++
+            return id
+          }
+
+          /** หาหรือสร้างหมวดย่อยใต้พ่อที่ระบุ (ชื่อซ้ำข้ามพ่อได้ จึงคีย์ด้วย พ่อ+ชื่อ) */
+          const childByKey = new Map<string, number>()
+          for (const c of cats) {
+            if (c.id != null && c.parentId != null)
+              childByKey.set(`${c.parentId}>${normKey(c.name)}`, c.id)
+          }
+          const ensureChild = async (parentId: number, name: string): Promise<number> => {
+            const k = `${parentId}>${normKey(name)}`
+            const hit = childByKey.get(k)
+            if (hit != null) return hit
+            const id = await db.categories.add({ name, sortOrder: ++maxOrder, parentId })
+            childByKey.set(k, id)
+            newCats++
+            return id
+          }
+
+          /** ชื่อหมวดในไฟล์ (อาจเป็นเส้นทาง) → id ที่จะผูกกับสินค้า */
+          const catIdCache = new Map<string, number | undefined>()
+          const resolveCat = async (raw: string): Promise<number | undefined> => {
+            const trimmed = raw.trim()
+            if (!trimmed) return undefined
+            if (catIdCache.has(trimmed)) return catIdCache.get(trimmed)
+            const path = parseCategoryPath(trimmed)
+            let id: number | undefined
+            if (path) {
+              if (path.parent) {
+                const pid = await ensureTop(path.parent)
+                id = await ensureChild(pid, path.name)
+              } else {
+                // ชื่อเดี่ยว: ถ้ามีหมวดย่อยชื่อนี้อยู่แล้วให้ใช้ตัวนั้น ไม่สร้างหมวดใหญ่ซ้ำ
+                const existing = cats.find(
+                  (c) => c.id != null && normKey(c.name) === normKey(path.name),
+                )
+                id = existing?.id ?? (await ensureTop(path.name))
+              }
+            }
+            catIdCache.set(trimmed, id)
+            return id
           }
 
           // 2) จับคู่สินค้าเดิมอีกครั้งจากข้อมูลสดในฐานข้อมูล
@@ -467,7 +526,7 @@ export default function ImportCsvModal({
           let blocked = 0
 
           for (const r of plan) {
-            const catId = r.categoryName.trim() ? catMap.get(normKey(r.categoryName)) : undefined
+            const catId = await resolveCat(r.categoryName)
             const found =
               (r.barcode ? byBarcode.get(r.barcode) : undefined) ?? byName.get(normKey(r.name))
             // ข้อมูลอาจเปลี่ยนไปหลังพรีวิว — ตรวจบาร์โค้ดชนกับหน่วยเพิ่มเติมของสินค้าอื่นอีกครั้ง
@@ -595,7 +654,8 @@ export default function ImportCsvModal({
             {fileName ? `ไฟล์: ${fileName} — คลิกเพื่อเปลี่ยนไฟล์` : 'คลิกเพื่อเลือกไฟล์ CSV'}
           </span>
           <span className="text-xs text-slate-400">
-            บรรทัดแรกต้องเป็นหัวตาราง · จับคู่สินค้าเดิมด้วยบาร์โค้ด ถ้าไม่มีจะใช้ชื่อสินค้า
+            บรรทัดแรกต้องเป็นหัวตาราง · จับคู่สินค้าเดิมด้วยบาร์โค้ด ถ้าไม่มีจะใช้ชื่อสินค้า ·
+            หมวดย่อยเขียนว่า “เครื่องดื่ม › แอลกอฮอล์”
           </span>
           <input type="file" accept=".csv,text/csv" className="hidden" onChange={onPickFile} />
         </label>

@@ -141,6 +141,12 @@ class PosDB extends Dexie {
       sales:
         '++id, receiptNo, createdAt, memberId, status, kind, refOriginalId, shiftId, staffId, orderStatus, orderChannel',
     })
+    // v8: หมวดย่อย — categories.parentId (ไม่มีค่า = หมวดใหญ่)
+    //     ลึกได้ 2 ชั้นเท่านั้น (หมวดใหญ่ → หมวดย่อย) ดู src/lib/categoryTree.ts
+    //     แถวเดิมทั้งหมดไม่มี parentId อยู่แล้ว จึงกลายเป็นหมวดใหญ่โดยอัตโนมัติ
+    this.version(8).stores({
+      categories: '++id, sortOrder, parentId',
+    })
   }
 }
 

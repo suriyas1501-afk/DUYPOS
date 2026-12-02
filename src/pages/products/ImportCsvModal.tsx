@@ -181,9 +181,14 @@ function analyze(table: string[][], products: Product[], categoryNames: string[]
   if (cols.name < 0) missing.push('ชื่อสินค้า')
   if (cols.price < 0) missing.push('ราคาขาย')
   if (missing.length > 0) {
+    // ทั้งไฟล์อ่านได้คอลัมน์เดียว = แทบทุกครั้งคือหัวตารางอยู่ผิดบรรทัด
+    // (Excel ใส่ชื่อรายงาน/บรรทัดว่างไว้ข้างบน) บอกตรงๆ ดีกว่าให้ไปเดาเอง
+    const oneColumn = table.every((r) => r.length <= 1)
     return {
       ...empty,
-      error: `ไม่พบคอลัมน์ ${missing.map((m) => `“${m}”`).join(' และ ')} ในบรรทัดหัวตาราง — กด “เทมเพลต CSV” เพื่อดาวน์โหลดรูปแบบที่ถูกต้อง`,
+      error: oneColumn
+        ? `อ่านได้คอลัมน์เดียว (เห็นหัวตารางเป็น “${table[0][0] ?? ''}”) — บรรทัดแรกต้องเป็นหัวตารางที่มีคำว่า “ชื่อสินค้า” และ “ราคาขาย” ถ้ามีชื่อรายงานหรือบรรทัดว่างอยู่ข้างบน ให้ลบออกก่อน`
+        : `ไม่พบคอลัมน์ ${missing.map((m) => `“${m}”`).join(' และ ')} ในบรรทัดหัวตาราง — กด “เทมเพลต CSV” เพื่อดาวน์โหลดรูปแบบที่ถูกต้อง`,
     }
   }
   if (table.length < 2) return { ...empty, error: 'ไฟล์มีแต่บรรทัดหัวตาราง ยังไม่มีข้อมูลสินค้า' }
@@ -347,6 +352,9 @@ export default function ImportCsvModal({
   onClose: () => void
 }) {
   const [fileName, setFileName] = useState('')
+  /* ช่องวางข้อมูลจาก Excel — ทางลัดที่ไม่ต้อง "Save As CSV UTF-8" ก่อน
+     คลิปบอร์ดของ Excel เป็นข้อความคั่นด้วยแท็บ ตัวอ่านเดาตัวคั่นให้เอง */
+  const [pasted, setPasted] = useState('')
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [result, setResult] = useState<Analysis | null>(null)
@@ -357,6 +365,7 @@ export default function ImportCsvModal({
 
   const reset = () => {
     setFileName('')
+    setPasted('')
     setResult(null)
     setLoading(false)
     setSaving(false)
@@ -367,25 +376,38 @@ export default function ImportCsvModal({
     onClose()
   }
 
+  /** อ่านข้อความ CSV/TSV แล้ววิเคราะห์ — ใช้ร่วมกันทั้งทางไฟล์และทางวางข้อมูล */
+  const analyzeText = (text: string, quiet = false) => {
+    const analysis = analyze(parseCsv(text), products, categoryNames)
+    setResult(analysis)
+    if (analysis.error && !quiet) toast.error(analysis.error)
+  }
+
   const onPickFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
     setFileName(file.name)
+    setPasted('')
     setResult(null)
     setLoading(true)
     try {
-      const text = await readCsvText(file)
-      const table = parseCsv(text)
-      const analysis = analyze(table, products, categoryNames)
-      setResult(analysis)
-      if (analysis.error) toast.error(analysis.error)
+      analyzeText(await readCsvText(file))
     } catch {
       toast.error('อ่านไฟล์ไม่สำเร็จ — ต้องเป็นไฟล์ CSV (บันทึกจาก Excel เป็น “CSV UTF-8” ได้)')
       setResult(null)
     } finally {
       setLoading(false)
     }
+  }
+
+  /* วิเคราะห์ระหว่างพิมพ์/วางแบบเงียบ — ยังกรอกไม่ครบก็ไม่ควรเด้ง toast ใส่หน้า
+     (ข้อความผิดพลาดยังแสดงในกล่องแดงใต้ช่องเหมือนเดิม) */
+  const onPaste = (text: string) => {
+    setPasted(text)
+    setFileName('')
+    if (text.trim() === '') setResult(null)
+    else analyzeText(text, true)
   }
 
   /** นำเข้าจริง — อ่านข้อมูลปัจจุบันใหม่ในทรานแซกชันเดียว กันข้อมูลเปลี่ยนระหว่างพรีวิว */
@@ -577,6 +599,29 @@ export default function ImportCsvModal({
           </span>
           <input type="file" accept=".csv,text/csv" className="hidden" onChange={onPickFile} />
         </label>
+
+        {/* ----- หรือวางข้อมูลจาก Excel ตรงๆ ----- */}
+        <div>
+          <div className="mb-1.5 flex items-center gap-2">
+            <span className="h-px flex-1 bg-slate-200" />
+            <span className="text-xs font-medium text-slate-400">หรือ</span>
+            <span className="h-px flex-1 bg-slate-200" />
+          </div>
+          <label className="mb-1 block text-sm font-medium text-slate-600">
+            คัดลอกจาก Excel แล้ววางที่นี่ได้เลย
+          </label>
+          <p className="mb-1.5 text-xs text-slate-400">
+            ลากคลุมตารางใน Excel รวมบรรทัดหัวตาราง → Ctrl+C → คลิกในช่องนี้ → Ctrl+V ·
+            ไม่ต้องบันทึกเป็นไฟล์ CSV ก่อน
+          </p>
+          <textarea
+            rows={4}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+            placeholder={'ชื่อสินค้า\tราคาขาย\tสต็อก\nน้ำเปล่า 600 มล.\t7\t48'}
+            value={pasted}
+            onChange={(e) => onPaste(e.target.value)}
+          />
+        </div>
 
         {loading && (
           <div className="flex items-center justify-center gap-2 py-6 text-sm text-slate-500">

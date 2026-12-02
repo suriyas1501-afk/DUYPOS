@@ -29,8 +29,9 @@ import { baht, dayKey, endOfDay, fmtDate, money, r2, startOfDay } from '../lib/f
 import { DOC_PREFIX, formatDocNo, nextSeq } from '../lib/docNo'
 import { getActor } from '../lib/actor'
 import { PAY_LABEL } from '../lib/receipt'
-import { useSettings } from '../db/hooks'
+import { usePermissions, useSettings } from '../db/hooks'
 import { ProductPicker, qty3, unitOptionsOf, type UnitOpt } from './products/shared'
+import ProductModal from './products/ProductModal'
 
 /** แปลงค่าจาก input type="date" (YYYY-MM-DD) เป็นเวลาเที่ยงคืนแบบ local */
 const parseDay = (s: string): number | null => {
@@ -76,6 +77,7 @@ const rowBaseQty = (r: RcvRow) => r2(rowQty(r) * rowFactor(r))
 
 export default function GoodsReceiptPage() {
   const settings = useSettings()
+  const { can } = usePermissions()
   const allProducts = useLiveQuery(() => db.products.toArray(), [])
   const receipts = useLiveQuery(
     () => db.goodsReceipts.orderBy('createdAt').reverse().limit(20).toArray(),
@@ -95,6 +97,16 @@ export default function GoodsReceiptPage() {
   const [hasVat, setHasVat] = useState(false)
   const [saving, setSaving] = useState(false)
   const [detail, setDetail] = useState<GoodsReceipt | null>(null)
+  /* สร้างสินค้าใหม่จากในหน้านี้ — null = ปิดอยู่ */
+  const [newProduct, setNewProduct] = useState<{ name?: string; barcode?: string } | null>(null)
+
+  /* การสร้างสินค้าต้องมีสิทธิ์ 'products' ซึ่งคนละตัวกับสิทธิ์ 'stock' ที่ใช้รับของ —
+     พนักงานที่รับของได้อาจไม่มีสิทธิ์แก้แคตตาล็อก จึงต้องซ่อนทางนี้ไว้ ไม่ใช่ให้กดแล้วค่อยเด้งปฏิเสธ */
+  const canCreateProduct = can('products')
+
+  /** ยิงบาร์โค้ดมา → เติมลงช่องบาร์โค้ด · พิมพ์ชื่อมา → เติมลงช่องชื่อ */
+  const openNewProduct = (text: string) =>
+    setNewProduct(/^\d{6,}$/.test(text) ? { barcode: text } : { name: text })
 
   const total = useMemo(() => r2(rows.reduce((s, r) => s + rowTotal(r), 0)), [rows])
   const vatRate = settings.vatRate
@@ -341,11 +353,13 @@ export default function GoodsReceiptPage() {
               autoFocus
               showStock
               onPick={addRow}
+              onCreateNew={canCreateProduct ? openNewProduct : undefined}
               placeholder="ยิงบาร์โค้ด (รองรับบาร์โค้ดแพ็ค/ลัง) หรือพิมพ์ชื่อสินค้าแล้วกด Enter…"
             />
           )}
           <p className="mt-2 text-xs text-slate-400">
             ยิงบาร์โค้ดซ้ำ = เพิ่มจำนวนอีก 1 · ยิงบาร์โค้ดของแพ็ค/ลัง ระบบจะตั้งหน่วยนั้นให้อัตโนมัติ
+            {canCreateProduct && ' · ของที่ยังไม่มีในระบบ สร้างได้จากช่องค้นหานี้เลย'}
           </p>
         </div>
 
@@ -676,6 +690,17 @@ export default function GoodsReceiptPage() {
           </div>
         )}
       </Modal>
+
+      {/* สร้างสินค้าใหม่โดยไม่ต้องออกจากใบรับของ — บันทึกแล้วลงเป็นแถวให้เลย */}
+      <ProductModal
+        open={newProduct != null}
+        product={null}
+        preset={newProduct ?? undefined}
+        onClose={(saved) => {
+          setNewProduct(null)
+          if (saved) addRow(saved, 0)
+        }}
+      />
     </div>
   )
 }

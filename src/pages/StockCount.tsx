@@ -21,8 +21,10 @@ import {
 import { baht, endOfDay, fmtDate, fmtDateTime, money, r2, startOfDay } from '../lib/format'
 import { DOC_PREFIX, formatDocNo, nextSeq } from '../lib/docNo'
 import { getActor } from '../lib/actor'
+import { usePermissions } from '../db/hooks'
 import { downloadCsv } from '../lib/csv'
 import { ProductPicker, qty3 } from './products/shared'
+import ProductModal from './products/ProductModal'
 
 /* =========================================================
    สถานะเซสชันนับสต็อก
@@ -98,6 +100,7 @@ const exportCountCsv = (docNo: string, items: StockCountItem[], totalDiffValue: 
    ========================================================= */
 
 export default function StockCountPage() {
+  const { can } = usePermissions()
   const allProducts = useLiveQuery(() => db.products.toArray(), [])
   const categories = useLiveQuery(() => db.categories.orderBy('sortOrder').toArray(), [])
   const drafts = useLiveQuery(async () => {
@@ -110,6 +113,13 @@ export default function StockCountPage() {
   )
 
   const products = useMemo(() => allProducts ?? [], [allProducts])
+  /* ของที่เจอบนชั้นแต่ไม่มีในระบบ — สร้างได้จากในใบนับเลย ไม่ต้องทิ้งผลที่นับมาแล้ว
+     (ต้องมีสิทธิ์ 'products' ซึ่งคนละตัวกับสิทธิ์ 'stock' ที่ใช้นับ) */
+  const [newProduct, setNewProduct] = useState<{ name?: string; barcode?: string } | null>(null)
+  const canCreateProduct = can('products')
+  const openNewProduct = (text: string) =>
+    setNewProduct(/^\d{6,}$/.test(text) ? { barcode: text } : { name: text })
+
   const productMap = useMemo(() => {
     const m = new Map<number, Product>()
     for (const p of products) if (p.id != null) m.set(p.id, p)
@@ -680,6 +690,7 @@ export default function StockCountPage() {
               autoFocus
               showStock
               onPick={addProduct}
+              onCreateNew={canCreateProduct ? openNewProduct : undefined}
               placeholder="ยิงบาร์โค้ด หรือพิมพ์ชื่อสินค้าแล้วกด Enter เพื่อเพิ่มเข้ารายการนับ…"
             />
           )}
@@ -878,6 +889,17 @@ export default function StockCountPage() {
         danger
         onConfirm={() => void discardDraft()}
         onClose={() => setConfirmDiscard(false)}
+      />
+
+      {/* สร้างสินค้าใหม่โดยไม่ต้องออกจากใบนับ — บันทึกแล้วเข้ารายการนับให้เลย */}
+      <ProductModal
+        open={newProduct != null}
+        product={null}
+        preset={newProduct ?? undefined}
+        onClose={(saved) => {
+          setNewProduct(null)
+          if (saved) addProduct(saved)
+        }}
       />
     </div>
   )

@@ -94,6 +94,7 @@ export function ProductPicker({
   placeholder = 'ยิงบาร์โค้ด หรือพิมพ์ชื่อสินค้าแล้วกด Enter…',
   autoFocus = false,
   showStock = false,
+  onCreateNew,
 }: {
   products: Product[]
   /** unitIdx: 0 = หน่วยฐาน, 1.. = ลำดับใน units[] */
@@ -101,6 +102,14 @@ export function ProductPicker({
   placeholder?: string
   autoFocus?: boolean
   showStock?: boolean
+  /**
+   * มีค่า = ให้สร้างสินค้าใหม่จากตรงนี้ได้เลยเมื่อค้นไม่เจอ
+   *
+   * หน้ารับของเข้าคือจุดที่ "ค้นไม่เจอ" เกิดบ่อยที่สุดโดยธรรมชาติ — ของที่เพิ่งสั่งมาครั้งแรก
+   * ย่อมยังไม่มีในระบบ ถ้าไม่มีทางนี้ ผู้ใช้ต้องทิ้งใบรับของที่กรอกค้างไว้ ออกไปสร้างสินค้า
+   * แล้วกลับมาเริ่มใหม่ทั้งใบ
+   */
+  onCreateNew?: (text: string) => void
 }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
@@ -146,6 +155,12 @@ export function ProductPicker({
       return
     }
     if (results.length === 0) {
+      if (onCreateNew) {
+        setOpen(false)
+        onCreateNew(code)
+        setQ('')
+        return
+      }
       toast.error(`ไม่พบสินค้า “${code}” — ตรวจบาร์โค้ดอีกครั้ง หรือค้นหาด้วยชื่อสินค้า`)
       return
     }
@@ -173,6 +188,34 @@ export function ProductPicker({
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={onKeyDown}
       />
+      {/* ค้นไม่เจอ + สร้างได้ → เสนอทางออกตรงนั้น แทนที่จะปล่อยให้ตัน */}
+      {open && onCreateNew && q.trim() !== '' && results.length === 0 && (
+        <div className="absolute top-full right-0 left-0 z-20 mt-1 rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+          <div className="px-1">
+            <button
+              type="button"
+              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-left hover:bg-emerald-50"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                const text = q.trim()
+                setOpen(false)
+                onCreateNew(text)
+                setQ('')
+              }}
+            >
+              <Icon name="plus" size={16} className="shrink-0 text-emerald-600" />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium text-emerald-700">
+                  เพิ่มสินค้าใหม่ “{q.trim()}”
+                </span>
+                <span className="block text-xs text-slate-400">
+                  ไม่พบในระบบ — สร้างเลยได้โดยไม่ต้องทิ้งใบที่กรอกค้างไว้
+                </span>
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
       {open && results.length > 0 && (
         <div className="absolute top-full right-0 left-0 z-20 mt-1 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
           {results.map((p) => {

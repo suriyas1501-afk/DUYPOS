@@ -128,11 +128,15 @@ const usedUnitRows = (drafts: UnitDraft[]) =>
 export default function ProductModal({
   open,
   product,
+  preset,
   onClose,
 }: {
   open: boolean
   product: Product | null // null = เพิ่มใหม่
-  onClose: () => void
+  /** ค่าตั้งต้นตอนเพิ่มใหม่ — ใช้เมื่อเปิดมาจากหน้าอื่นที่ผู้ใช้พิมพ์ชื่อ/ยิงบาร์โค้ดไว้แล้ว */
+  preset?: { name?: string; barcode?: string }
+  /** `saved` มีค่าเฉพาะตอนเพิ่งสร้างสินค้าใหม่สำเร็จ */
+  onClose: (saved?: Product) => void
 }) {
   const categories = useLiveQuery(() => db.categories.orderBy('sortOrder').toArray(), [])
   // ใช้ตรวจบาร์โค้ดซ้ำกับสินค้าอื่น (รวมบาร์โค้ดของหน่วยเพิ่มเติม)
@@ -154,7 +158,11 @@ export default function ProductModal({
 
   useEffect(() => {
     if (!open) return
-    setForm(product ? toForm(product) : emptyForm())
+    setForm(
+      product
+        ? toForm(product)
+        : { ...emptyForm(), name: preset?.name ?? '', barcode: preset?.barcode ?? '' },
+    )
     setShowNewCat(false)
     setNewCatName('')
     setConfirmDelete(false)
@@ -257,6 +265,17 @@ export default function ProductModal({
       units: [...f.units, { name: '', barcode: '', factor: '', price: '' }],
     }))
 
+  /* ทางลัด "โปรชุด" — กลไกเดียวกับหน่วยแพ็ค/ลังทุกประการ (ขาย 1 ชุดนี้ = ตัดสต็อก factor ชิ้น)
+     แยกปุ่มไว้เพราะร้านมองว่าเป็นคนละเรื่องกับ "หน่วย" จึงหาไม่เจอใต้หัวข้อที่พูดถึงแพ็ค/ลัง */
+  const addBundle = () =>
+    setForm((f) => ({
+      ...f,
+      units: [
+        ...f.units,
+        { name: `โปร 3 ${f.unit.trim() || 'ชิ้น'}`, barcode: '', factor: '3', price: '' },
+      ],
+    }))
+
   const removeUnit = (ui: number) =>
     setForm((f) => ({ ...f, units: f.units.filter((_, i) => i !== ui) }))
 
@@ -332,15 +351,15 @@ export default function ProductModal({
     const units: ProductUnit[] = []
     for (let i = 0; i < unitRows.length; i++) {
       const u = unitRows[i]
-      const label = `หน่วยเพิ่มเติมแถวที่ ${i + 1}`
+      const label = `ชุดแถวที่ ${i + 1}`
       const uname = u.name.trim()
       if (!uname) {
-        toast.error(`${label}: กรุณากรอกชื่อหน่วย`)
+        toast.error(`${label}: กรุณากรอกชื่อชุด`)
         return
       }
       const factor = Number(u.factor)
       if (!Number.isInteger(factor) || factor < 2) {
-        toast.error(`${label}: จำนวนต่อหน่วยต้องเป็นจำนวนเต็มตั้งแต่ 2 ขึ้นไป`)
+        toast.error(`${label}: ช่อง “ตัดสต็อก” ต้องเป็นจำนวนเต็มตั้งแต่ 2 ขึ้นไป`)
         return
       }
       const uprice = Number(u.price)
@@ -356,13 +375,13 @@ export default function ProductModal({
       })
     }
     if (units.some((u) => u.name === form.unit.trim())) {
-      toast.error('ชื่อหน่วยเพิ่มเติมต้องไม่ซ้ำกับหน่วยฐาน')
+      toast.error('ชื่อชุดต้องไม่ซ้ำกับชื่อหน่วยปกติ')
       return
     }
     const unitNames = units.map((u) => u.name)
     const dupUnitName = unitNames.find((n, i) => unitNames.indexOf(n) !== i)
     if (dupUnitName) {
-      toast.error(`ชื่อหน่วย “${dupUnitName}” ซ้ำกัน`)
+      toast.error(`ชื่อชุด “${dupUnitName}” ซ้ำกัน`)
       return
     }
 
@@ -408,6 +427,9 @@ export default function ProductModal({
 
     savingRef.current = true
     setSaving(true)
+    /* สินค้าที่เพิ่งสร้าง — ส่งกลับให้ผู้เรียกใช้ต่อได้ทันที (หน้ารับของเข้าเอาไปลงเป็นแถวเลย)
+       ต้องเป็นค่าที่ "เขียนลงจริงแล้ว" พร้อม id ไม่ใช่ร่างในฟอร์ม */
+    let saved: Product | undefined
     try {
       // ตรวจบาร์โค้ดซ้ำอีกครั้งจากข้อมูลสดในทรานแซกชันเดียวกับการเขียน —
       // allProducts มาจาก useLiveQuery ซึ่งยังไม่เห็นแถวที่เพิ่งเพิ่ม (กดซ้ำเร็วๆ จะได้สินค้าซ้ำ)
@@ -429,6 +451,7 @@ export default function ProductModal({
           await db.products.update(product.id, fields)
         } else {
           const id = await db.products.add(data)
+          saved = { ...data, id }
           if (data.trackStock && data.stock > 0) {
             await db.stockMoves.add({
               productId: id,
@@ -446,7 +469,7 @@ export default function ProductModal({
         return
       }
       toast.success(isEdit ? 'บันทึกสินค้าแล้ว' : 'เพิ่มสินค้าแล้ว')
-      onClose()
+      onClose(saved)
     } catch {
       toast.error('บันทึกสินค้าไม่สำเร็จ ข้อมูลไม่ถูกแก้ไข กรุณาลองใหม่')
     } finally {
@@ -492,7 +515,7 @@ export default function ProductModal({
                 ลบสินค้า
               </Button>
             )}
-            <Button variant="secondary" onClick={onClose} disabled={saving}>
+            <Button variant="secondary" onClick={() => onClose()} disabled={saving}>
               ยกเลิก
             </Button>
             <Button disabled={saving} onClick={() => void save()}>
@@ -644,33 +667,39 @@ export default function ProductModal({
               )}
           </div>
 
-          {/* ----- หน่วยขายเพิ่มเติม (แพ็ค/ลัง) ----- */}
+          {/* ----- หน่วยขายเพิ่มเติม / โปรชุด ----- */}
           <div className="rounded-xl border border-slate-200 p-4">
-            <div className="mb-1 flex items-center justify-between">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium text-slate-600">
-                หน่วยขายเพิ่มเติม (แพ็ค/ลัง)
+                ขายยกแพ็ค / ยกลัง / โปรชุด
               </span>
-              <Button variant="secondary" size="sm" icon="plus" onClick={addUnit}>
-                เพิ่มหน่วย
-              </Button>
+              <div className="flex gap-2">
+                <Button variant="secondary" size="sm" icon="tag" onClick={addBundle}>
+                  เพิ่มโปรชุด
+                </Button>
+                <Button variant="secondary" size="sm" icon="plus" onClick={addUnit}>
+                  เพิ่มหน่วย
+                </Button>
+              </div>
             </div>
-            <p className="mb-3 text-xs text-slate-400">
-              ตั้งราคาขายยกแพ็ค/ยกลังได้ เช่น 1 แพ็ค = 6 {baseUnitLabel} จะตัดสต็อก 6{' '}
-              {baseUnitLabel} (ยิงบาร์โค้ดของแพ็คที่หน้าขายได้เลย)
+            <p className="mb-3 text-xs leading-relaxed text-slate-400">
+              ตั้งราคาขายเป็นชุดได้ โดยบอกว่า <b className="text-slate-500">ขาย 1 ชุดนี้ ตัดสต็อกกี่ {baseUnitLabel}</b> —
+              เช่น “แพ็ค 6 {baseUnitLabel}” ตัดสต็อก 6 หรือ “โปร 3 {baseUnitLabel} 100 บาท” ตัดสต็อก 3
+              · ที่หน้าขายจะมีให้เลือกชุดก่อนลงตะกร้า และยิงบาร์โค้ดของชุดได้เลยถ้าใส่ไว้
             </p>
             {form.units.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 py-4 text-center text-xs text-slate-400">
-                ยังไม่มีหน่วยเพิ่มเติม — ขายเป็น {baseUnitLabel} เท่านั้น
+                ยังไม่มีชุด — ขายเป็น {baseUnitLabel} ละ 1 เท่านั้น
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-left text-xs text-slate-500">
-                      <th className="pb-1.5 font-medium">ชื่อหน่วย *</th>
+                      <th className="pb-1.5 font-medium">ชื่อชุด *</th>
                       <th className="pb-1.5 font-medium">บาร์โค้ด</th>
-                      <th className="w-28 pb-1.5 font-medium">จำนวนต่อหน่วย *</th>
-                      <th className="w-28 pb-1.5 font-medium">ราคา *</th>
+                      <th className="w-32 pb-1.5 font-medium">ตัดสต็อก ({baseUnitLabel}) *</th>
+                      <th className="w-28 pb-1.5 font-medium">ราคาทั้งชุด *</th>
                       <th className="w-9 pb-1.5" />
                     </tr>
                   </thead>
@@ -679,7 +708,7 @@ export default function ProductModal({
                       <tr key={ui}>
                         <td className="py-1 pr-2">
                           <Input
-                            placeholder="เช่น แพ็ค 6 ขวด"
+                            placeholder={`เช่น แพ็ค 6 ${baseUnitLabel} / โปร 3 ${baseUnitLabel}`}
                             value={u.name}
                             onChange={(e) => setUnit(ui, { name: e.target.value })}
                           />
@@ -696,8 +725,8 @@ export default function ProductModal({
                             type="number"
                             min={2}
                             step={1}
-                            placeholder="6"
-                            title={`1 หน่วยนี้ = กี่ ${baseUnitLabel}`}
+                            placeholder="3"
+                            title={`ขาย 1 ชุดนี้ = ตัดสต็อกกี่ ${baseUnitLabel}`}
                             value={u.factor}
                             onChange={(e) => setUnit(ui, { factor: e.target.value })}
                           />

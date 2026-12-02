@@ -29,12 +29,14 @@ interface OptionDraft {
   choices: ChoiceDraft[]
 }
 
-/** ร่างหน่วยขายเพิ่มเติม (แพ็ค/ลัง) */
+/** ร่างหน่วยขายเพิ่มเติม / โปรชุด */
 interface UnitDraft {
   name: string
   barcode: string
   factor: string
   price: string
+  /** แสดงเป็นปุ่มของตัวเองในกริดหน้าขาย */
+  showOnGrid: boolean
 }
 
 interface FormState {
@@ -99,6 +101,7 @@ const toForm = (p: Product): FormState => ({
     barcode: u.barcode ?? '',
     factor: String(u.factor),
     price: String(u.price),
+    showOnGrid: u.showOnGrid === true,
   })),
 })
 
@@ -262,7 +265,7 @@ export default function ProductModal({
   const addUnit = () =>
     setForm((f) => ({
       ...f,
-      units: [...f.units, { name: '', barcode: '', factor: '', price: '' }],
+      units: [...f.units, { name: '', barcode: '', factor: '', price: '', showOnGrid: false }],
     }))
 
   /* ทางลัด "โปรชุด" — กลไกเดียวกับหน่วยแพ็ค/ลังทุกประการ (ขาย 1 ชุดนี้ = ตัดสต็อก factor ชิ้น)
@@ -272,7 +275,8 @@ export default function ProductModal({
       ...f,
       units: [
         ...f.units,
-        { name: `โปร 3 ${f.unit.trim() || 'ชิ้น'}`, barcode: '', factor: '3', price: '' },
+        // โปรชุดตั้งใจให้กดขาย จึงขึ้นปุ่มในกริดให้ตั้งแต่แรก
+        { name: `โปร 3 ${f.unit.trim() || 'ชิ้น'}`, barcode: '', factor: '3', price: '', showOnGrid: true },
       ],
     }))
 
@@ -372,6 +376,8 @@ export default function ProductModal({
         barcode: u.barcode.trim() || undefined,
         factor,
         price: r2(uprice),
+        // เก็บเฉพาะตอนเปิด — ของเดิมที่ไม่เคยตั้งค่านี้จะได้ไม่มีฟิลด์งอกเข้ามาทั้งฐาน
+        showOnGrid: u.showOnGrid ? true : undefined,
       })
     }
     if (units.some((u) => u.name === form.unit.trim())) {
@@ -685,7 +691,9 @@ export default function ProductModal({
             <p className="mb-3 text-xs leading-relaxed text-slate-400">
               ตั้งราคาขายเป็นชุดได้ โดยบอกว่า <b className="text-slate-500">ขาย 1 ชุดนี้ ตัดสต็อกกี่ {baseUnitLabel}</b> —
               เช่น “แพ็ค 6 {baseUnitLabel}” ตัดสต็อก 6 หรือ “โปร 3 {baseUnitLabel} 100 บาท” ตัดสต็อก 3
-              · ที่หน้าขายจะมีให้เลือกชุดก่อนลงตะกร้า และยิงบาร์โค้ดของชุดได้เลยถ้าใส่ไว้
+              · ติ๊ก <b className="text-slate-500">“ปุ่มหน้าขาย”</b> แล้วชุดนั้นจะมีปุ่มของตัวเองในหน้าขาย
+              กดครั้งเดียวลงตะกร้าเลย · ไม่ติ๊กก็ยังขายได้โดยกดสินค้าแล้วเลือกชุด
+              หรือยิงบาร์โค้ดของชุดถ้าใส่ไว้
             </p>
             {form.units.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 py-4 text-center text-xs text-slate-400">
@@ -700,6 +708,7 @@ export default function ProductModal({
                       <th className="pb-1.5 font-medium">บาร์โค้ด</th>
                       <th className="w-32 pb-1.5 font-medium">ตัดสต็อก ({baseUnitLabel}) *</th>
                       <th className="w-28 pb-1.5 font-medium">ราคาทั้งชุด *</th>
+                      <th className="w-24 pb-1.5 text-center font-medium">ปุ่มหน้าขาย</th>
                       <th className="w-9 pb-1.5" />
                     </tr>
                   </thead>
@@ -739,6 +748,15 @@ export default function ProductModal({
                             placeholder="0"
                             value={u.price}
                             onChange={(e) => setUnit(ui, { price: e.target.value })}
+                          />
+                        </td>
+                        <td className="py-1 text-center">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 cursor-pointer accent-emerald-600"
+                            title={`แสดงเป็นปุ่มของตัวเองในหน้าขาย — กดครั้งเดียวลงตะกร้า (ตัดสต็อก ${u.factor || '?'} ${baseUnitLabel})`}
+                            checked={u.showOnGrid}
+                            onChange={(e) => setUnit(ui, { showOnGrid: e.target.checked })}
                           />
                         </td>
                         <td className="py-1">

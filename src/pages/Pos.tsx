@@ -15,6 +15,7 @@ import { useCart } from '../stores/cartStore'
 import { useAuth } from '../stores/authStore'
 import { computeTotals } from '../lib/totals'
 import { baht } from '../lib/format'
+import { buildTiles, bundlesLeft } from '../lib/posGrid'
 import {
   Badge,
   Button,
@@ -160,6 +161,69 @@ function ProductCard({
   )
 }
 
+/**
+ * ปุ่มชุด (โปรชุด / แพ็ค) — กดครั้งเดียวลงตะกร้าด้วยหน่วยนั้นเลย
+ *
+ * หน้าตาต่างจากปุ่มสินค้าชัดเจน (แถบสีเหลืองอำพัน) เพราะมันนั่งอยู่ข้างๆ ปุ่มสินค้าต้นทาง
+ * ที่ชื่อคล้ายกัน — ถ้าหน้าตาเหมือนกัน พนักงานจะกดผิดตัวแล้วตัดสต็อกผิดจำนวน
+ */
+function BundleCard({
+  p,
+  unit,
+  cafe,
+  onPick,
+}: {
+  p: Product
+  unit: ProductUnit
+  cafe: boolean
+  onPick: (p: Product, unit: ProductUnit) => void
+}) {
+  const left = bundlesLeft(p, unit)
+  const soldOut = left != null && left <= 0
+  const baseUnit = (p.unit ?? '').trim() || 'หน่วย'
+
+  return (
+    <button
+      type="button"
+      disabled={soldOut}
+      onClick={() => onPick(p, unit)}
+      className={`relative flex flex-col overflow-hidden rounded-2xl border text-left shadow-sm transition-all ${
+        soldOut
+          ? 'cursor-not-allowed border-slate-200 bg-slate-50 opacity-60'
+          : 'cursor-pointer border-amber-300 bg-amber-50/40 hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-md'
+      }`}
+    >
+      {left != null && (
+        <Badge color={soldOut ? 'amber' : 'slate'} className="absolute top-1.5 right-1.5 z-10 shadow-sm">
+          {soldOut ? 'ไม่พอขาย' : `${baht(left)} ชุด`}
+        </Badge>
+      )}
+      <div
+        className={`flex w-full items-center justify-center overflow-hidden bg-amber-100/70 ${cafe ? 'h-32' : 'h-20'}`}
+      >
+        {p.image ? (
+          <img src={p.image} alt={p.name} className="h-full w-full object-cover" />
+        ) : (
+          <Icon name="tag" size={cafe ? 34 : 26} className="text-amber-500" />
+        )}
+      </div>
+      <div className="flex w-full flex-1 flex-col p-2.5">
+        <div
+          className={`line-clamp-2 leading-snug font-semibold text-amber-800 ${cafe ? 'text-[15px]' : 'text-sm'}`}
+        >
+          {unit.name}
+        </div>
+        <div className="line-clamp-1 text-[11px] text-slate-500">{p.name}</div>
+        {/* บอกผลต่อสต็อกไว้บนปุ่มเลย — คนกดต้องรู้ว่ากดทีเดียวของหายไปกี่ชิ้น */}
+        <div className="mt-0.5 text-[11px] text-amber-700">
+          = {baht(unit.factor)} {baseUnit}
+        </div>
+        <div className="mt-auto pt-1 text-sm font-bold text-amber-700">฿{baht(unit.price)}</div>
+      </div>
+    </button>
+  )
+}
+
 /* ===== หน้าขายหน้าร้าน ===== */
 export default function Pos() {
   const settings = useSettings()
@@ -218,6 +282,9 @@ export default function Pos() {
     return [...list].sort((a, b) => a.name.localeCompare(b.name, 'th'))
   }, [products, catId, search])
 
+  /** ปุ่มในกริด = สินค้า + ชุดที่ขอให้แสดงเป็นปุ่มแยก (โปรชุด) */
+  const tiles = useMemo(() => buildTiles(filtered), [filtered])
+
   const totals = useMemo(
     () =>
       computeTotals({
@@ -237,6 +304,16 @@ export default function Pos() {
   const pick = (p: Product) => {
     if (needsDetail(p)) setOptionTarget({ p })
     else addProduct(p)
+  }
+
+  /**
+   * กดปุ่มชุด — หน่วยถูกเลือกมาแล้วจากตัวปุ่ม จึงลงตะกร้าได้เลย
+   * ยกเว้นสินค้าที่มีตัวเลือก (หวานน้อย ฯลฯ) ที่ยังต้องถาม — เปิดโมดัลโดยล็อกหน่วยไว้
+   * เส้นทางเดียวกับตอนยิงบาร์โค้ดของหน่วยย่อย
+   */
+  const pickUnit = (p: Product, unit: ProductUnit) => {
+    if ((p.options?.length ?? 0) > 0) setOptionTarget({ p, unit })
+    else addProduct(p, { unit })
   }
 
   /** หาสินค้าจากบาร์โค้ด: บาร์โค้ดหลักก่อน แล้วค่อยไล่หาบาร์โค้ดของหน่วยย่อย (แพ็ค/ลัง) */
@@ -378,9 +455,19 @@ export default function Pos() {
                   : 'grid-cols-[repeat(auto-fill,minmax(140px,1fr))]'
               }`}
             >
-              {filtered.map((p) => (
-                <ProductCard key={p.id} p={p} cafe={cafe} onPick={pick} />
-              ))}
+              {tiles.map((t) =>
+                t.unit ? (
+                  <BundleCard
+                    key={t.key}
+                    p={t.p}
+                    unit={t.unit}
+                    cafe={cafe}
+                    onPick={pickUnit}
+                  />
+                ) : (
+                  <ProductCard key={t.key} p={t.p} cafe={cafe} onPick={pick} />
+                ),
+              )}
             </div>
           )}
         </div>

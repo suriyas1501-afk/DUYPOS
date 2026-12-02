@@ -15,7 +15,7 @@ import {
 } from '../../components/ui'
 import { resizeImage } from '../../lib/image'
 import { usePermissions } from '../../db/hooks'
-import { flatTree } from '../../lib/categoryTree'
+import { childrenOf, flatTree, parentChangeError, topLevel } from '../../lib/categoryTree'
 import { baht, r2 } from '../../lib/format'
 
 /* ---------- ร่างข้อมูลในฟอร์ม (เก็บตัวเลขเป็น string เพื่อให้เว้นว่างได้) ---------- */
@@ -149,6 +149,8 @@ export default function ProductModal({
   const [form, setForm] = useState<FormState>(emptyForm)
   const [showNewCat, setShowNewCat] = useState(false)
   const [newCatName, setNewCatName] = useState('')
+  /** หมวดใหญ่ของหมวดใหม่ที่กำลังจะสร้าง ('' = สร้างเป็นหมวดใหญ่) */
+  const [newCatParent, setNewCatParent] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [saving, setSaving] = useState(false)
   const [catBusy, setCatBusy] = useState(false)
@@ -169,6 +171,7 @@ export default function ProductModal({
     )
     setShowNewCat(false)
     setNewCatName('')
+    setNewCatParent('')
     setConfirmDelete(false)
     setSaving(false)
     setCatBusy(false)
@@ -184,21 +187,41 @@ export default function ProductModal({
       toast.error('กรุณากรอกชื่อหมวดหมู่')
       return
     }
+    const parentId = newCatParent === '' ? undefined : Number(newCatParent)
+    const parentErr = parentChangeError(categories ?? [], undefined, parentId)
+    if (parentErr) {
+      toast.error(parentErr)
+      return
+    }
     catBusyRef.current = true
     setCatBusy(true)
     try {
       // ตรวจชื่อซ้ำจากข้อมูลสดในทรานแซกชันเดียวกับการเพิ่ม (กันกดซ้ำได้หมวดชื่อเดียวกัน 2 หมวด)
       const id = await db.transaction('rw', db.categories, async () => {
         const rows = await db.categories.toArray()
-        const same = rows.find((c) => c.name.trim().toLowerCase() === name.toLowerCase())
+        // ชื่อซ้ำได้ถ้าอยู่คนละหมวดใหญ่ (เช่น "น้ำ" ใต้เครื่องดื่ม กับ "น้ำ" ใต้ของใช้)
+        // จึงต้องเทียบทั้งชื่อและหมวดใหญ่ ไม่ใช่ชื่ออย่างเดียว
+        const same = rows.find(
+          (c) =>
+            c.name.trim().toLowerCase() === name.toLowerCase() &&
+            (c.parentId ?? undefined) === parentId,
+        )
         if (same?.id != null) return same.id
-        const maxOrder = rows.reduce((m, c) => Math.max(m, c.sortOrder), 0)
-        return db.categories.add({ name, sortOrder: maxOrder + 1 })
+        // เรียงต่อท้ายในชั้นของตัวเอง
+        const siblings = parentId == null ? topLevel(rows) : childrenOf(rows, parentId)
+        const maxOrder = siblings.reduce((m, c) => Math.max(m, c.sortOrder), 0)
+        return db.categories.add({ name, sortOrder: maxOrder + 1, parentId })
       })
       setForm((f) => ({ ...f, categoryId: String(id) }))
       setNewCatName('')
+      setNewCatParent('')
       setShowNewCat(false)
-      toast.success(`เพิ่มหมวดหมู่ “${name}” แล้ว`)
+      const parentName = (categories ?? []).find((c) => c.id === parentId)?.name
+      toast.success(
+        parentName
+          ? `เพิ่มหมวดย่อย “${name}” ใต้ “${parentName}” แล้ว`
+          : `เพิ่มหมวดหมู่ “${name}” แล้ว`,
+      )
     } catch {
       toast.error('เพิ่มหมวดหมู่ไม่สำเร็จ กรุณาลองใหม่')
     } finally {
@@ -567,19 +590,39 @@ export default function ProductModal({
                 ))}
               </Select>
               {showNewCat && (
-                <div className="mt-2 flex gap-2">
-                  <Input
-                    autoFocus
-                    placeholder="ชื่อหมวดหมู่ใหม่"
-                    value={newCatName}
-                    onChange={(e) => setNewCatName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.repeat) void addNewCategory()
-                    }}
-                  />
-                  <Button variant="secondary" disabled={catBusy} onClick={() => void addNewCategory()}>
-                    {catBusy ? '…' : 'เพิ่ม'}
-                  </Button>
+                <div className="mt-2 space-y-2 rounded-xl bg-slate-50 p-2">
+                  <div className="flex gap-2">
+                    <Input
+                      autoFocus
+                      placeholder={newCatParent === '' ? 'ชื่อหมวดหมู่ใหม่' : 'ชื่อหมวดย่อยใหม่'}
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.repeat) void addNewCategory()
+                      }}
+                    />
+                    <Button
+                      variant="secondary"
+                      disabled={catBusy}
+                      onClick={() => void addNewCategory()}
+                    >
+                      {catBusy ? '…' : 'เพิ่ม'}
+                    </Button>
+                  </div>
+                  {/* สร้างหมวดย่อยได้จากตรงนี้เลย — ไม่ต้องปิดหน้าแก้ไขสินค้าออกไป
+                      ที่ "จัดการหมวดหมู่" แล้วกลับมาเริ่มกรอกใหม่ */}
+                  <Select
+                    className="text-xs"
+                    value={newCatParent}
+                    onChange={(e) => setNewCatParent(e.target.value)}
+                  >
+                    <option value="">สร้างเป็นหมวดใหญ่</option>
+                    {topLevel(categories ?? []).map((c) => (
+                      <option key={c.id} value={String(c.id)}>
+                        สร้างเป็นหมวดย่อยของ {c.name}
+                      </option>
+                    ))}
+                  </Select>
                 </div>
               )}
             </div>

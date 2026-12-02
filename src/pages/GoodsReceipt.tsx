@@ -28,6 +28,7 @@ import {
 import { baht, dayKey, endOfDay, fmtDate, money, r2, startOfDay } from '../lib/format'
 import { DOC_PREFIX, formatDocNo, nextSeq } from '../lib/docNo'
 import { getActor } from '../lib/actor'
+import { baseUnitCost, unitCostFromTotal } from '../lib/goodsReceipt'
 import { PAY_LABEL } from '../lib/receipt'
 import { usePermissions, useSettings } from '../db/hooks'
 import { ProductPicker, qty3, unitOptionsOf, type UnitOpt } from './products/shared'
@@ -54,7 +55,16 @@ interface RcvRow {
   unitOpts: UnitOpt[]
   unitIdx: number
   qtyStr: string
+  /** ต้นทุนต่อ 1 หน่วยที่รับ — เป็นตัวตั้งต้นของเงินทั้งแถว */
   costStr: string
+  /**
+   * ช่อง "รวมทั้งรายการ" ที่ผู้ใช้กรอกได้
+   *
+   * เป็นแค่ buffer ของช่องกรอก **ไม่ใช่ตัวเลขที่เอาไปคิดเงิน** — ยอดจริงคิดจาก
+   * จำนวน × ต้นทุนต่อหน่วย เสมอ (rowTotal) เพื่อให้มีแหล่งความจริงเดียว
+   * กรอกช่องนี้ = คำนวณย้อนกลับไปเขียนช่องต้นทุน
+   */
+  totalStr: string
 }
 
 let rowKeySeq = 0
@@ -69,6 +79,8 @@ const rowCost = (r: RcvRow) => {
 }
 const rowFactor = (r: RcvRow) => r.unitOpts[r.unitIdx]?.factor ?? 1
 const rowTotal = (r: RcvRow) => r2(rowQty(r) * rowCost(r))
+/** ตั้งค่าช่อง "รวมทั้งรายการ" ให้ตรงกับจำนวน × ต้นทุน (เรียกทุกครั้งที่สองช่องนั้นเปลี่ยน) */
+const syncTotal = (r: RcvRow): RcvRow => ({ ...r, totalStr: String(rowTotal(r)) })
 const rowBaseQty = (r: RcvRow) => r2(rowQty(r) * rowFactor(r))
 
 /* =========================================================
@@ -121,9 +133,11 @@ export default function GoodsReceiptPage() {
     setRows((rs) => {
       const i = rs.findIndex((r) => r.productId === pid && r.unitIdx === idx)
       if (i >= 0) {
-        // ยิงซ้ำสินค้า+หน่วยเดิม → เพิ่มจำนวน 1
+        // ยิงซ้ำสินค้า+หน่วยเดิม → เพิ่มจำนวน 1 (ยอดรวมต้องขยับตามด้วย)
         const next = r2((Number(rs[i].qtyStr) || 0) + 1)
-        return rs.map((r, j) => (j === i ? { ...r, qtyStr: String(next) } : r))
+        return rs.map((r, j) =>
+          j === i ? syncTotal({ ...r, qtyStr: String(next) }) : r,
+        )
       }
       return [
         ...rs,
@@ -138,6 +152,7 @@ export default function GoodsReceiptPage() {
           unitIdx: idx,
           qtyStr: '1',
           costStr: String(r2(p.cost * opts[idx].factor)),
+          totalStr: String(r2(p.cost * opts[idx].factor)),
         },
       ]
     })
@@ -146,14 +161,32 @@ export default function GoodsReceiptPage() {
   const removeRow = (key: number) => setRows((rs) => rs.filter((r) => r.key !== key))
 
   const patchRow = (key: number, patch: Partial<RcvRow>) =>
-    setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)))
+    setRows((rs) => rs.map((r) => (r.key === key ? syncTotal({ ...r, ...patch }) : r)))
+
+  /**
+   * กรอกช่อง "รวมทั้งรายการ" → หารกลับเป็นต้นทุนต่อหน่วย
+   * เก็บข้อความที่พิมพ์ไว้ตามเดิมเพื่อให้พิมพ์ต่อได้ (ไม่เขียนทับกลางคัน)
+   */
+  const setRowTotal = (key: number, value: string) =>
+    setRows((rs) =>
+      rs.map((r) => {
+        if (r.key !== key) return r
+        const unit = unitCostFromTotal(Number(value), rowQty(r))
+        // จำนวนยังไม่ถูกต้อง (0/ว่าง) → หารไม่ได้ ปล่อยช่องต้นทุนไว้เฉยๆ
+        return { ...r, totalStr: value, costStr: unit == null ? r.costStr : String(unit) }
+      }),
+    )
 
   /** เปลี่ยนหน่วย → ตั้งต้นทุนต่อหน่วยใหม่ตามตัวคูณ */
   const changeUnit = (key: number, idx: number) =>
     setRows((rs) =>
       rs.map((r) =>
         r.key === key
-          ? { ...r, unitIdx: idx, costStr: String(r2(r.baseCost * (r.unitOpts[idx]?.factor ?? 1))) }
+          ? syncTotal({
+              ...r,
+              unitIdx: idx,
+              costStr: String(r2(r.baseCost * (r.unitOpts[idx]?.factor ?? 1))),
+            })
           : r,
       ),
     )
@@ -360,6 +393,11 @@ export default function GoodsReceiptPage() {
           <p className="mt-2 text-xs text-slate-400">
             ยิงบาร์โค้ดซ้ำ = เพิ่มจำนวนอีก 1 · ยิงบาร์โค้ดของแพ็ค/ลัง ระบบจะตั้งหน่วยนั้นให้อัตโนมัติ
             {canCreateProduct && ' · ของที่ยังไม่มีในระบบ สร้างได้จากช่องค้นหานี้เลย'}
+            <br />
+            <span className="font-medium text-slate-500">
+              รับยกลัง/ยกแพ็ค: เลือกหน่วยเป็นลัง กรอกจำนวนลัง แล้วกรอก “รวมทั้งรายการ” ตามยอดในบิลได้เลย
+            </span>{' '}
+            ระบบจะหารเป็นต้นทุนต่อหน่วย และบอกต้นทุนต่อชิ้นให้ใต้ช่องต้นทุน
           </p>
         </div>
 
@@ -377,8 +415,8 @@ export default function GoodsReceiptPage() {
                   <th className="px-4 py-3 font-medium">สินค้า</th>
                   <th className="w-40 px-3 py-3 font-medium">หน่วยที่รับ</th>
                   <th className="w-28 px-3 py-3 font-medium">จำนวน</th>
-                  <th className="w-32 px-3 py-3 font-medium">ต้นทุน/หน่วย</th>
-                  <th className="w-28 px-3 py-3 text-right font-medium">รวม</th>
+                  <th className="w-36 px-3 py-3 font-medium">ต้นทุน/หน่วย</th>
+                  <th className="w-32 px-3 py-3 font-medium">รวมทั้งรายการ</th>
                   <th className="w-32 px-3 py-3 text-right font-medium">เข้าสต็อก</th>
                   <th className="w-10 px-3 py-3" />
                 </tr>
@@ -386,6 +424,7 @@ export default function GoodsReceiptPage() {
               <tbody>
                 {rows.map((r) => {
                   const factor = rowFactor(r)
+                  const baseCost = baseUnitCost(rowCost(r), factor)
                   return (
                     <tr key={r.key} className="border-b border-slate-50 last:border-0">
                       <td className="px-4 py-2">
@@ -432,9 +471,26 @@ export default function GoodsReceiptPage() {
                           value={r.costStr}
                           onChange={(e) => patchRow(r.key, { costStr: e.target.value })}
                         />
+                        {/* ต้นทุนต่อหน่วยฐาน — ตัวเลขที่จะถูกเขียนลงสินค้าจริง
+                            ต้องเห็นก่อนกดบันทึก ไม่งั้นรับยกลังแล้วไม่มีทางรู้ว่าต่อขวดเท่าไร */}
+                        {factor > 1 && baseCost != null && (
+                          <div className="mt-1 text-xs font-medium text-emerald-700">
+                            = ฿{baht(baseCost)} / {r.baseUnit}
+                          </div>
+                        )}
                       </td>
-                      <td className="px-3 py-2 text-right font-semibold text-slate-800">
-                        {baht(rowTotal(r))}
+                      {/* กรอกยอดรวมจากบิลได้เลย แล้วระบบหารเป็นต้นทุนต่อหน่วยให้
+                          (บิลซัพพลายเออร์เขียนว่า "2 ลัง 1,376" ไม่ใช่ "ลังละ 688") */}
+                      <td className="px-3 py-2">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          inputMode="decimal"
+                          className="font-semibold"
+                          value={r.totalStr}
+                          onChange={(e) => setRowTotal(r.key, e.target.value)}
+                        />
                       </td>
                       <td className="px-3 py-2 text-right text-slate-600">
                         {r.trackStock ? (

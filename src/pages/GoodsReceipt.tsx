@@ -19,7 +19,6 @@ import {
   Input,
   Modal,
   PageHeader,
-  Select,
   Spinner,
   Textarea,
   Toggle,
@@ -28,10 +27,10 @@ import {
 import { baht, dayKey, endOfDay, fmtDate, money, r2, startOfDay } from '../lib/format'
 import { DOC_PREFIX, formatDocNo, nextSeq } from '../lib/docNo'
 import { getActor } from '../lib/actor'
-import { baseUnitCost, unitCostFromTotal } from '../lib/goodsReceipt'
+import { unitCostFromTotal } from '../lib/goodsReceipt'
 import { PAY_LABEL } from '../lib/receipt'
 import { usePermissions, useSettings } from '../db/hooks'
-import { ProductPicker, qty3, unitOptionsOf, type UnitOpt } from './products/shared'
+import { ProductPicker, qty3, unitOptionsOf } from './products/shared'
 import ProductModal from './products/ProductModal'
 
 /** แปลงค่าจาก input type="date" (YYYY-MM-DD) เป็นเวลาเที่ยงคืนแบบ local */
@@ -52,8 +51,6 @@ interface RcvRow {
   baseUnit: string
   baseCost: number
   trackStock: boolean
-  unitOpts: UnitOpt[]
-  unitIdx: number
   qtyStr: string
   /** ต้นทุนต่อ 1 หน่วยที่รับ — เป็นตัวตั้งต้นของเงินทั้งแถว */
   costStr: string
@@ -77,11 +74,9 @@ const rowCost = (r: RcvRow) => {
   const n = Number(r.costStr)
   return Number.isFinite(n) ? n : 0
 }
-const rowFactor = (r: RcvRow) => r.unitOpts[r.unitIdx]?.factor ?? 1
 const rowTotal = (r: RcvRow) => r2(rowQty(r) * rowCost(r))
 /** ตั้งค่าช่อง "รวมทั้งรายการ" ให้ตรงกับจำนวน × ต้นทุน (เรียกทุกครั้งที่สองช่องนั้นเปลี่ยน) */
 const syncTotal = (r: RcvRow): RcvRow => ({ ...r, totalStr: String(rowTotal(r)) })
-const rowBaseQty = (r: RcvRow) => r2(rowQty(r) * rowFactor(r))
 
 /* =========================================================
    หน้ารับของเข้า
@@ -124,36 +119,36 @@ export default function GoodsReceiptPage() {
   const vatRate = settings.vatRate
   const purchaseVat = hasVat && vatRate > 0 ? r2((total * vatRate) / (100 + vatRate)) : 0
 
-  /* ----- จัดการแถว ----- */
+  /* ----- จัดการแถว -----
+     รับของนับเป็น "หน่วยฐาน" (ขวด/ชิ้น) เสมอ ไม่มีช่องเลือกหน่วยแล้ว
+     ยิงบาร์โค้ดของแพ็ค/ลัง จึงต้องเพิ่มจำนวนเท่ากับจำนวนชิ้นในแพ็คนั้น
+     — ถ้าเพิ่มแค่ 1 สต็อกจะขาดไปทั้งลังโดยไม่มีอะไรเตือน */
   const addRow = (p: Product, unitIdx: number) => {
     if (p.id == null) return
     const pid = p.id
     const opts = unitOptionsOf(p)
     const idx = Math.min(Math.max(unitIdx, 0), opts.length - 1)
+    const addQty = opts[idx]?.factor ?? 1
     setRows((rs) => {
-      const i = rs.findIndex((r) => r.productId === pid && r.unitIdx === idx)
+      const i = rs.findIndex((r) => r.productId === pid)
       if (i >= 0) {
-        // ยิงซ้ำสินค้า+หน่วยเดิม → เพิ่มจำนวน 1 (ยอดรวมต้องขยับตามด้วย)
-        const next = r2((Number(rs[i].qtyStr) || 0) + 1)
-        return rs.map((r, j) =>
-          j === i ? syncTotal({ ...r, qtyStr: String(next) }) : r,
-        )
+        // ยิงซ้ำสินค้าเดิม → เพิ่มจำนวน (ยอดรวมต้องขยับตามด้วย)
+        const next = r2((Number(rs[i].qtyStr) || 0) + addQty)
+        return rs.map((r, j) => (j === i ? syncTotal({ ...r, qtyStr: String(next) }) : r))
       }
       return [
         ...rs,
-        {
+        syncTotal({
           key: ++rowKeySeq,
           productId: pid,
           name: p.name,
           baseUnit: p.unit,
           baseCost: p.cost,
           trackStock: p.trackStock,
-          unitOpts: opts,
-          unitIdx: idx,
-          qtyStr: '1',
-          costStr: String(r2(p.cost * opts[idx].factor)),
-          totalStr: String(r2(p.cost * opts[idx].factor)),
-        },
+          qtyStr: String(addQty),
+          costStr: String(r2(p.cost)),
+          totalStr: '',
+        }),
       ]
     })
   }
@@ -175,20 +170,6 @@ export default function GoodsReceiptPage() {
         // จำนวนยังไม่ถูกต้อง (0/ว่าง) → หารไม่ได้ ปล่อยช่องต้นทุนไว้เฉยๆ
         return { ...r, totalStr: value, costStr: unit == null ? r.costStr : String(unit) }
       }),
-    )
-
-  /** เปลี่ยนหน่วย → ตั้งต้นทุนต่อหน่วยใหม่ตามตัวคูณ */
-  const changeUnit = (key: number, idx: number) =>
-    setRows((rs) =>
-      rs.map((r) =>
-        r.key === key
-          ? syncTotal({
-              ...r,
-              unitIdx: idx,
-              costStr: String(r2(r.baseCost * (r.unitOpts[idx]?.factor ?? 1))),
-            })
-          : r,
-      ),
     )
 
   const resetForm = () => {
@@ -229,14 +210,14 @@ export default function GoodsReceiptPage() {
         toast.error(`“${r.name}”: ต้นทุนต่อหน่วยต้องมากกว่า 0 เมื่อเปิด “อัปเดตต้นทุนสินค้า”`)
         return
       }
-      const u = r.unitOpts[r.unitIdx]
+      // รับเป็นหน่วยฐานเสมอ → ตัวคูณ 1 และจำนวนที่เข้าสต็อกเท่ากับจำนวนที่กรอก
       items.push({
         productId: r.productId,
         name: r.name,
         qty: r2(qty),
-        unitName: u.name,
-        unitFactor: u.factor,
-        baseQty: r2(qty * u.factor),
+        unitName: r.baseUnit,
+        unitFactor: 1,
+        baseQty: r2(qty),
         cost: r2(cost),
         total: r2(qty * cost),
       })
@@ -391,13 +372,15 @@ export default function GoodsReceiptPage() {
             />
           )}
           <p className="mt-2 text-xs text-slate-400">
-            ยิงบาร์โค้ดซ้ำ = เพิ่มจำนวนอีก 1 · ยิงบาร์โค้ดของแพ็ค/ลัง ระบบจะตั้งหน่วยนั้นให้อัตโนมัติ
+            จำนวนนับเป็น{'หน่วยย่อยที่สุด'}เสมอ · ยิงบาร์โค้ดซ้ำ = เพิ่มจำนวนอีก 1 ·
+            ยิงบาร์โค้ดของแพ็ค/ลัง = เพิ่มจำนวนเท่ากับจำนวนชิ้นในแพ็คนั้น
             {canCreateProduct && ' · ของที่ยังไม่มีในระบบ สร้างได้จากช่องค้นหานี้เลย'}
             <br />
             <span className="font-medium text-slate-500">
-              รับยกลัง/ยกแพ็ค: เลือกหน่วยเป็นลัง กรอกจำนวนลัง แล้วกรอก “รวมทั้งรายการ” ตามยอดในบิลได้เลย
+              รับยกลัง: กรอกจำนวนเป็นจำนวนชิ้นทั้งหมด (2 ลัง × 24 = 48) แล้วกรอก “รวมทั้งรายการ”
+              ตามยอดในบิล
             </span>{' '}
-            ระบบจะหารเป็นต้นทุนต่อหน่วย และบอกต้นทุนต่อชิ้นให้ใต้ช่องต้นทุน
+            ระบบจะหารเป็นต้นทุนต่อชิ้นให้เอง
           </p>
         </div>
 
@@ -413,7 +396,6 @@ export default function GoodsReceiptPage() {
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs text-slate-500">
                   <th className="px-4 py-3 font-medium">สินค้า</th>
-                  <th className="w-40 px-3 py-3 font-medium">หน่วยที่รับ</th>
                   <th className="w-28 px-3 py-3 font-medium">จำนวน</th>
                   <th className="w-36 px-3 py-3 font-medium">ต้นทุน/หน่วย</th>
                   <th className="w-32 px-3 py-3 font-medium">รวมทั้งรายการ</th>
@@ -422,10 +404,7 @@ export default function GoodsReceiptPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
-                  const factor = rowFactor(r)
-                  const baseCost = baseUnitCost(rowCost(r), factor)
-                  return (
+                {rows.map((r) => (
                     <tr key={r.key} className="border-b border-slate-50 last:border-0">
                       <td className="px-4 py-2">
                         <div className="truncate font-medium text-slate-800">{r.name}</div>
@@ -433,23 +412,6 @@ export default function GoodsReceiptPage() {
                           <div className="text-xs text-amber-600">
                             สินค้านี้ไม่นับสต็อก — จะไม่เพิ่มจำนวนคงเหลือ
                           </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2">
-                        {r.unitOpts.length > 1 ? (
-                          <Select
-                            value={String(r.unitIdx)}
-                            onChange={(e) => changeUnit(r.key, Number(e.target.value))}
-                          >
-                            {r.unitOpts.map((u, i) => (
-                              <option key={i} value={String(i)}>
-                                {u.name}
-                                {i > 0 ? ` (×${u.factor})` : ''}
-                              </option>
-                            ))}
-                          </Select>
-                        ) : (
-                          <span className="text-slate-600">{r.baseUnit}</span>
                         )}
                       </td>
                       <td className="px-3 py-2">
@@ -471,13 +433,6 @@ export default function GoodsReceiptPage() {
                           value={r.costStr}
                           onChange={(e) => patchRow(r.key, { costStr: e.target.value })}
                         />
-                        {/* ต้นทุนต่อหน่วยฐาน — ตัวเลขที่จะถูกเขียนลงสินค้าจริง
-                            ต้องเห็นก่อนกดบันทึก ไม่งั้นรับยกลังแล้วไม่มีทางรู้ว่าต่อขวดเท่าไร */}
-                        {factor > 1 && baseCost != null && (
-                          <div className="mt-1 text-xs font-medium text-emerald-700">
-                            = ฿{baht(baseCost)} / {r.baseUnit}
-                          </div>
-                        )}
                       </td>
                       {/* กรอกยอดรวมจากบิลได้เลย แล้วระบบหารเป็นต้นทุนต่อหน่วยให้
                           (บิลซัพพลายเออร์เขียนว่า "2 ลัง 1,376" ไม่ใช่ "ลังละ 688") */}
@@ -495,12 +450,7 @@ export default function GoodsReceiptPage() {
                       <td className="px-3 py-2 text-right text-slate-600">
                         {r.trackStock ? (
                           <>
-                            {qty3(rowBaseQty(r))} {r.baseUnit}
-                            {factor > 1 && (
-                              <div className="text-xs text-slate-400">
-                                {qty3(rowQty(r))} × {factor}
-                              </div>
-                            )}
+                            {qty3(rowQty(r))} {r.baseUnit}
                           </>
                         ) : (
                           <span className="text-slate-300">—</span>
@@ -517,15 +467,14 @@ export default function GoodsReceiptPage() {
                         />
                       </td>
                     </tr>
-                  )
-                })}
+                ))}
               </tbody>
               <tfoot>
                 <tr className="bg-slate-50">
-                  <td colSpan={4} className="px-4 py-3 text-right text-sm font-medium text-slate-600">
+                  <td colSpan={3} className="px-4 py-3 text-right text-sm font-medium text-slate-600">
                     ยอดรวมทั้งบิล ({rows.length} รายการ)
                   </td>
-                  <td className="px-3 py-3 text-right text-base font-bold text-emerald-700">
+                  <td className="px-3 py-3 text-base font-bold text-emerald-700">
                     {baht(total)}
                   </td>
                   <td colSpan={2} />

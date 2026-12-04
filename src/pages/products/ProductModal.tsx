@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db/db'
-import type { Product, ProductOption, ProductUnit } from '../../db/types'
+import type { BundleComponent, Product, ProductOption, ProductUnit } from '../../db/types'
 import {
   Button,
   ConfirmDialog,
@@ -23,6 +23,7 @@ import {
   topLevel,
 } from '../../lib/categoryTree'
 import { baht, r2 } from '../../lib/format'
+import { bundleCost, bundleError, bundleStockLeft, isBundle } from '../../lib/bundle'
 
 /* ---------- ร่างข้อมูลในฟอร์ม (เก็บตัวเลขเป็น string เพื่อให้เว้นว่างได้) ---------- */
 
@@ -46,6 +47,12 @@ interface UnitDraft {
   showOnGrid: boolean
 }
 
+/** ร่างส่วนประกอบของสินค้าแบบชุด */
+interface BundleDraft {
+  productId: string // '' = ยังไม่เลือก
+  qty: string
+}
+
 interface FormState {
   name: string
   barcode: string
@@ -63,6 +70,7 @@ interface FormState {
   wholesalePrice: string
   wholesaleMinQty: string
   units: UnitDraft[]
+  bundle: BundleDraft[]
 }
 
 const emptyForm = (): FormState => ({
@@ -82,6 +90,7 @@ const emptyForm = (): FormState => ({
   wholesalePrice: '',
   wholesaleMinQty: '',
   units: [],
+  bundle: [],
 })
 
 const toForm = (p: Product): FormState => ({
@@ -109,6 +118,10 @@ const toForm = (p: Product): FormState => ({
     factor: String(u.factor),
     price: String(u.price),
     showOnGrid: u.showOnGrid === true,
+  })),
+  bundle: (p.bundleItems ?? []).map((c) => ({
+    productId: String(c.productId),
+    qty: String(c.qty),
   })),
 })
 
@@ -310,6 +323,39 @@ export default function ProductModal({
       ],
     }))
 
+  /* ----- สินค้าแบบชุด (ตัดสต็อกหลายตัว) -----
+     เลือกเป็นส่วนประกอบได้เฉพาะสินค้าธรรมดา — ชุดซ้อนชุดยังไม่รองรับ
+     (ต้องไล่ตัดสต็อกหลายชั้น ซึ่งเอนจินยังไม่ได้ออกแบบไว้) และตัวเองก็เลือกไม่ได้ */
+  const bundleChoices = useMemo(
+    () =>
+      (allProducts ?? [])
+        .filter((p) => p.id != null && p.id !== product?.id && !isBundle(p))
+        .sort((a, b) => a.name.localeCompare(b.name, 'th')),
+    [allProducts, product?.id],
+  )
+
+  /** ตัวอย่างต้นทุน/จำนวนชุดที่ขายได้ จากสูตรที่กำลังกรอก */
+  const bundlePreview = useMemo(() => {
+    const parts = form.bundle
+      .filter((c) => c.productId !== '')
+      .map((c) => ({ productId: Number(c.productId), qty: Number(c.qty) }))
+    const byId = new Map((allProducts ?? []).map((p) => [p.id!, p]))
+    return {
+      cost: bundleCost(parts, (id) => byId.get(id)?.cost),
+      left: bundleStockLeft(parts, (id) => byId.get(id)),
+    }
+  }, [form.bundle, allProducts])
+
+  const addBundlePart = () =>
+    setForm((f) => ({ ...f, bundle: [...f.bundle, { productId: '', qty: '1' }] }))
+  const removeBundlePart = (bi: number) =>
+    setForm((f) => ({ ...f, bundle: f.bundle.filter((_, i) => i !== bi) }))
+  const setBundlePart = (bi: number, patch: Partial<BundleDraft>) =>
+    setForm((f) => ({
+      ...f,
+      bundle: f.bundle.map((c, i) => (i === bi ? { ...c, ...patch } : c)),
+    }))
+
   const removeUnit = (ui: number) =>
     setForm((f) => ({ ...f, units: f.units.filter((_, i) => i !== ui) }))
 
@@ -410,6 +456,20 @@ export default function ProductModal({
         showOnGrid: u.showOnGrid ? true : undefined,
       })
     }
+    /* ----- สินค้าแบบชุด ----- */
+    const bundleRows = form.bundle.filter((c) => c.productId !== '' || c.qty.trim() !== '')
+    const bundleItems: BundleComponent[] = bundleRows.map((c) => ({
+      productId: c.productId === '' ? 0 : Number(c.productId),
+      qty: Number(c.qty),
+    }))
+    const bundleMsg = bundleError(bundleItems, product?.id, (id) =>
+      (allProducts ?? []).find((p) => p.id === id)?.name,
+    )
+    if (bundleMsg) {
+      toast.error(bundleMsg)
+      return
+    }
+
     if (units.some((u) => u.name === form.unit.trim())) {
       toast.error('ชื่อชุดต้องไม่ซ้ำกับชื่อหน่วยปกติ')
       return
@@ -447,9 +507,11 @@ export default function ProductModal({
       price: r2(price),
       cost: r2(cost),
       unit: form.unit.trim() || 'ชิ้น',
-      trackStock: form.trackStock,
+      // ตัวชุดไม่มีสต็อกของตัวเอง — ของที่ขายได้คิดจากส่วนประกอบที่เหลือน้อยที่สุด
+      // ถ้าปล่อยให้นับสต็อกด้วย จะมีสองแหล่งที่ขัดกันเอง
+      trackStock: bundleItems.length > 0 ? false : form.trackStock,
       // เพิ่มใหม่: ใช้สต็อกเริ่มต้น / แก้ไข: ไม่เขียน field นี้ (ดูตอนบันทึกด้านล่าง)
-      stock: !isEdit && form.trackStock ? r2(initStock) : 0,
+      stock: !isEdit && form.trackStock && bundleItems.length === 0 ? r2(initStock) : 0,
       lowStockAt,
       options: options.length > 0 ? options : undefined,
       image: form.image,
@@ -457,6 +519,7 @@ export default function ProductModal({
       createdAt: product?.createdAt ?? Date.now(),
       allowDecimalQty: form.allowDecimalQty,
       units: units.length > 0 ? units : undefined,
+      bundleItems: bundleItems.length > 0 ? bundleItems : undefined,
       wholesalePrice,
       wholesaleMinQty,
     }
@@ -726,6 +789,88 @@ export default function ProductModal({
                   {baht(wholesaleNum || 0)} บาท/{baseUnitLabel} อัตโนมัติ
                 </p>
               )}
+          </div>
+
+          {/* ----- สินค้าแบบชุด (ตัดสต็อกหลายตัว) ----- */}
+          <div className="rounded-xl border border-slate-200 p-4">
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium text-slate-600">
+                ชุดรวมหลายสินค้า (ตัดสต็อกหลายตัว)
+              </span>
+              <Button variant="secondary" size="sm" icon="plus" onClick={addBundlePart}>
+                เพิ่มส่วนประกอบ
+              </Button>
+            </div>
+            <p className="mb-3 text-xs leading-relaxed text-slate-400">
+              ขาย 1 ชุดแล้วตัดสต็อกของ <b className="text-slate-500">สินค้าตัวอื่น</b> ตามสูตร —
+              เช่น “ชุดมิกเซอร์” ตัดโซดา 4 โค้ก 2 น้ำแข็ง 1 ·
+              ต่างจาก “โปรชุด” ด้านล่างที่ตัดสต็อกของสินค้าตัวเดียวกันหลายชิ้น
+            </p>
+
+            {form.bundle.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 py-4 text-center text-xs text-slate-400">
+                ไม่ใช่สินค้าแบบชุด — ขายแล้วตัดสต็อกของตัวเองตามปกติ
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  {form.bundle.map((c, bi) => (
+                    <div key={bi} className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <Select
+                          value={c.productId}
+                          onChange={(e) => setBundlePart(bi, { productId: e.target.value })}
+                        >
+                          <option value="">— เลือกสินค้า —</option>
+                          {bundleChoices.map((p) => (
+                            <option key={p.id} value={String(p.id)}>
+                              {p.name}
+                              {p.trackStock ? ` (เหลือ ${baht(p.stock)})` : ' (ไม่นับสต็อก)'}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      <div className="w-24 shrink-0">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          inputMode="decimal"
+                          placeholder="จำนวน"
+                          title="ใช้กี่หน่วยต่อ 1 ชุด"
+                          value={c.qty}
+                          onChange={(e) => setBundlePart(bi, { qty: e.target.value })}
+                        />
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon="trash"
+                        title="เอาออกจากชุด"
+                        className="text-rose-500 hover:bg-rose-50"
+                        onClick={() => removeBundlePart(bi)}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                {/* ตัวเลขสองตัวนี้คือสิ่งที่ผู้ใช้ต้องเห็นก่อนบันทึก:
+                    ต้นทุนชุดคิดสดจากส่วนประกอบ (ช่อง "ต้นทุน" ด้านบนไม่ถูกใช้)
+                    และขายได้กี่ชุด ซึ่งถูกจำกัดด้วยส่วนประกอบที่เหลือน้อยที่สุด */}
+                <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                  <span className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-emerald-700">
+                    ต้นทุนชุด <b>฿{baht(bundlePreview.cost)}</b> (คิดจากส่วนประกอบ)
+                  </span>
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-slate-600">
+                    ตอนนี้ขายได้{' '}
+                    <b>{bundlePreview.left == null ? '— ' : baht(bundlePreview.left)}</b> ชุด
+                  </span>
+                </div>
+                <p className="mt-2 text-xs text-amber-600">
+                  สินค้าแบบชุดจะไม่นับสต็อกของตัวเอง — ของที่ขายได้คิดจากส่วนประกอบให้อัตโนมัติ
+                </p>
+              </>
+            )}
           </div>
 
           {/* ----- หน่วยขายเพิ่มเติม / โปรชุด ----- */}

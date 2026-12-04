@@ -39,6 +39,13 @@ export interface ProductUnit {
   showOnGrid?: boolean
 }
 
+/** ส่วนประกอบ 1 อย่างของสินค้าแบบชุด (ชุดมิกเซอร์ = โซดา 4 + โค้ก 2 + น้ำแข็ง 1) */
+export interface BundleComponent {
+  productId: number
+  /** ใช้กี่หน่วยฐานของสินค้านั้น ต่อ 1 ชุด */
+  qty: number
+}
+
 export interface Product {
   id?: number
   name: string
@@ -58,6 +65,13 @@ export interface Product {
   allowDecimalQty?: boolean
   /** หน่วยขายเพิ่มเติม (แพ็ค/ลัง) — ตัดสต็อกตาม factor */
   units?: ProductUnit[]
+  /**
+   * สินค้าแบบชุด — ขาย 1 ชุดแล้วตัดสต็อกของ "สินค้าตัวอื่น" ตามรายการนี้
+   *
+   * ตัวชุดเองไม่มีสต็อกของตัวเอง (`trackStock` ถูกบังคับเป็น false)
+   * ของที่ขายได้คิดจากส่วนประกอบที่เหลือน้อยที่สุด — ดู src/lib/bundle.ts
+   */
+  bundleItems?: BundleComponent[]
   /** ราคาขายส่ง — ใช้อัตโนมัติเมื่อซื้อครบ wholesaleMinQty (หน่วยฐานเท่านั้น) */
   wholesalePrice?: number
   wholesaleMinQty?: number
@@ -142,6 +156,14 @@ export interface SaleItem {
   total: number // ยอดสุทธิของบรรทัด (ติดลบในเอกสารคืนสินค้า)
   /** จำนวนที่ถูกคืนไปแล้ว (ใช้ในบิลขายเท่านั้น) */
   refundedQty?: number
+  /**
+   * สำเนาส่วนประกอบของสินค้าแบบชุด ณ เวลาที่ขาย (ต่อ 1 ชุด)
+   *
+   * **ต้องเก็บสำเนาไว้ ห้ามอ่านสูตรจากสินค้าตอนคืนของ** — ร้านแก้สูตรได้ทุกเมื่อ
+   * (โซดา 4 → 3) ถ้าคืนของแล้วไปอ่านสูตรใหม่ จะคืนสต็อกไม่เท่าที่ตัดไป
+   * แล้วของขาด/เกินสะสมไปเรื่อยๆ โดยไม่มีอะไรเตือน
+   */
+  bundleItems?: { productId: number; name: string; qty: number }[]
 }
 
 export type SaleStatus = 'completed' | 'voided'

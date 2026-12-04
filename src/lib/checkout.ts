@@ -2,6 +2,7 @@ import { db } from '../db/db'
 import type { Coupon, Payment, PaymentMethod, Sale, SaleItem, Settings } from '../db/types'
 import type { CartItem } from '../stores/cartStore'
 import type { Totals } from './totals'
+import { bundleCost, isBundle, snapshotBundle, stockTargetsOf } from './bundle'
 import { r2, startOfDay, endOfDay } from './format'
 import { DOC_PREFIX, formatDocNo, nextSeq } from './docNo'
 import { getActor, type Actor } from './actor'
@@ -117,20 +118,35 @@ export async function finalizeSale(input: CheckoutInput): Promise<Sale> {
         }
       })
 
-      // ตัดสต็อก (หน่วยฐาน = จำนวน × ตัวคูณหน่วย)
-      for (const it of items) {
-        if (it.productId === 0) continue
-        const p = await db.products.get(it.productId)
-        if (!p || !p.trackStock) continue
-        const baseQty = r2(it.qty * (it.unitFactor || 1))
-        await db.products.update(it.productId, { stock: r2(p.stock - baseQty) })
-        await db.stockMoves.add({
-          productId: it.productId,
-          type: 'sale',
-          qty: -baseQty,
-          refDocNo: receiptNo,
-          createdAt,
-        })
+      /* สินค้าแบบชุด: เก็บสำเนาสูตร + คิดต้นทุนสดจากส่วนประกอบ **ก่อน** ตัดสต็อก
+         สำเนาสูตรคือสิ่งที่การคืนของจะใช้ ห้ามให้ไปอ่านสูตรจากสินค้าทีหลัง
+         (ร้านแก้สูตรได้ทุกเมื่อ แล้วจะคืนสต็อกไม่เท่าที่ตัดไป) */
+      for (const si of saleItems) {
+        if (si.productId === 0) continue
+        const p = await db.products.get(si.productId)
+        if (!p || !isBundle(p)) continue
+        const parts = p.bundleItems ?? []
+        const comps = await Promise.all(parts.map((c) => db.products.get(c.productId)))
+        const byId = new Map(comps.filter(Boolean).map((c) => [c!.id!, c!]))
+        si.bundleItems = snapshotBundle(parts, (id) => byId.get(id)?.name)
+        // ต้นทุนชุดคิดจากต้นทุนล่าสุดของส่วนประกอบ ไม่ใช่ค่าที่แช่ไว้ในตัวชุด
+        si.cost = r2(bundleCost(parts, (id) => byId.get(id)?.cost) * (si.unitFactor || 1))
+      }
+
+      // ตัดสต็อก — ชุดตัดที่ส่วนประกอบ, ที่เหลือตัดตัวเอง (ดู src/lib/bundle.ts)
+      for (const it of saleItems) {
+        for (const t of stockTargetsOf(it)) {
+          const p = await db.products.get(t.productId)
+          if (!p || !p.trackStock) continue
+          await db.products.update(t.productId, { stock: r2(p.stock - t.baseQty) })
+          await db.stockMoves.add({
+            productId: t.productId,
+            type: 'sale',
+            qty: -t.baseQty,
+            refDocNo: receiptNo,
+            createdAt,
+          })
+        }
       }
 
       // อัปเดตสมาชิก
@@ -239,20 +255,21 @@ export async function voidSale(saleId: number, reason: string, actor?: Actor): P
       const now = Date.now()
 
       for (const it of sale.items) {
-        if (it.productId === 0) continue
-        const p = await db.products.get(it.productId)
-        if (!p || !p.trackStock) continue
-        const baseQty = r2(it.qty * (it.unitFactor || 1))
-        await db.products.update(it.productId, { stock: r2(p.stock + baseQty) })
-        await db.stockMoves.add({
-          productId: it.productId,
-          type: 'void',
-          qty: baseQty,
-          note: `ยกเลิกบิล ${sale.receiptNo}`,
-          refSaleId: saleId,
-          refDocNo: sale.receiptNo,
-          createdAt: now,
-        })
+        // คืนตามสำเนาสูตรที่ติดอยู่กับบิล ไม่ใช่สูตรปัจจุบันของสินค้า
+        for (const t of stockTargetsOf(it)) {
+          const p = await db.products.get(t.productId)
+          if (!p || !p.trackStock) continue
+          await db.products.update(t.productId, { stock: r2(p.stock + t.baseQty) })
+          await db.stockMoves.add({
+            productId: t.productId,
+            type: 'void',
+            qty: t.baseQty,
+            note: `ยกเลิกบิล ${sale.receiptNo}`,
+            refSaleId: saleId,
+            refDocNo: sale.receiptNo,
+            createdAt: now,
+          })
+        }
       }
 
       if (sale.memberId != null) {
@@ -397,20 +414,21 @@ export async function refundSale(
 
       for (const l of wanted) {
         const it = orig.items[l.itemIndex]
-        if (it.productId === 0) continue
-        const p = await db.products.get(it.productId)
-        if (!p || !p.trackStock) continue
-        const baseQty = r2(l.qty * (it.unitFactor || 1))
-        await db.products.update(it.productId, { stock: r2(p.stock + baseQty) })
-        await db.stockMoves.add({
-          productId: it.productId,
-          type: 'refund',
-          qty: baseQty,
-          note: `คืนสินค้า ${receiptNo} (บิล ${orig.receiptNo})`,
-          refSaleId: orig.id,
-          refDocNo: receiptNo,
-          createdAt,
-        })
+        // คืนเท่าที่คืนจริง (l.qty) ตามสำเนาสูตรที่ติดอยู่กับบิลใบนั้น
+        for (const t of stockTargetsOf(it, l.qty)) {
+          const p = await db.products.get(t.productId)
+          if (!p || !p.trackStock) continue
+          await db.products.update(t.productId, { stock: r2(p.stock + t.baseQty) })
+          await db.stockMoves.add({
+            productId: t.productId,
+            type: 'refund',
+            qty: t.baseQty,
+            note: `คืนสินค้า ${receiptNo} (บิล ${orig.receiptNo})`,
+            refSaleId: orig.id,
+            refDocNo: receiptNo,
+            createdAt,
+          })
+        }
       }
 
       const refundTotal = r2(orig.total * ratio)

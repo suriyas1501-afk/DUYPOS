@@ -16,6 +16,7 @@ import { useAuth } from '../stores/authStore'
 import { computeTotals } from '../lib/totals'
 import { baht } from '../lib/format'
 import { buildTiles, bundlesLeft } from '../lib/posGrid'
+import { bundleStockLeft, isBundle } from '../lib/bundle'
 import { childrenOf, inCategory, parentIdOf, topLevel } from '../lib/categoryTree'
 import {
   Badge,
@@ -86,13 +87,29 @@ function ProductCard({
   p,
   cafe,
   onPick,
+  bundleLeft,
 }: {
   p: Product
   cafe: boolean
   onPick: (p: Product) => void
+  /** สินค้าแบบชุด: ขายได้อีกกี่ชุด (null = ไม่รู้/ไม่ใช่ชุด) */
+  bundleLeft?: number | null
 }) {
   const badgeCls = 'absolute top-1.5 right-1.5 z-10 shadow-sm'
-  const stockBadge = p.trackStock ? (
+  /* สินค้าแบบชุดไม่มีสต็อกของตัวเอง — ถ้าใช้ p.trackStock ตัดสินใจ มันจะไม่มีวันขึ้น "หมด"
+     แล้วพนักงานจะกดขายต่อจนสต็อกส่วนประกอบติดลบโดยไม่มีอะไรเตือน */
+  const bundleOut = bundleLeft != null && bundleLeft <= 0
+  const stockBadge = bundleLeft != null ? (
+    bundleOut ? (
+      <Badge color="amber" className={badgeCls}>
+        ของไม่พอ
+      </Badge>
+    ) : (
+      <Badge color="slate" className={badgeCls}>
+        {baht(bundleLeft)} ชุด
+      </Badge>
+    )
+  ) : p.trackStock ? (
     p.stock <= 0 ? (
       <Badge color="amber" className={badgeCls}>
         หมด
@@ -114,8 +131,13 @@ function ProductCard({
   return (
     <button
       type="button"
+      disabled={bundleOut}
       onClick={() => onPick(p)}
-      className="relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md"
+      className={`relative flex flex-col overflow-hidden rounded-2xl border bg-white text-left shadow-sm transition-all ${
+        bundleOut
+          ? 'cursor-not-allowed border-slate-200 opacity-60'
+          : 'cursor-pointer border-slate-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-md'
+      }`}
     >
       {stockBadge}
       <div
@@ -286,6 +308,11 @@ export default function Pos() {
 
   /** ปุ่มในกริด = สินค้า + ชุดที่ขอให้แสดงเป็นปุ่มแยก (โปรชุด) */
   const tiles = useMemo(() => buildTiles(filtered), [filtered])
+
+  /** สินค้าแบบชุดขายได้อีกกี่ชุด — คิดจากส่วนประกอบที่เหลือน้อยที่สุด */
+  const productById = useMemo(() => new Map(products.map((p) => [p.id!, p])), [products])
+  const bundleLeftOf = (p: Product): number | null | undefined =>
+    isBundle(p) ? bundleStockLeft(p.bundleItems ?? [], (id) => productById.get(id)) : undefined
 
   /* ----- แถบหมวดหมู่ 2 ชั้น ----- */
   const mainCats = useMemo(() => topLevel(categories), [categories])
@@ -507,7 +534,13 @@ export default function Pos() {
                     onPick={pickUnit}
                   />
                 ) : (
-                  <ProductCard key={t.key} p={t.p} cafe={cafe} onPick={pick} />
+                  <ProductCard
+                    key={t.key}
+                    p={t.p}
+                    cafe={cafe}
+                    onPick={pick}
+                    bundleLeft={bundleLeftOf(t.p)}
+                  />
                 ),
               )}
             </div>
